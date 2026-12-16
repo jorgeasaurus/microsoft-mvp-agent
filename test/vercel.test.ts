@@ -23,6 +23,7 @@ import {
   handleMcpRequest,
   handleMetadataRequest,
 } from "../dist/vercel/handlers.js";
+import { makeFakeJwt } from "./fake-tokens.ts";
 
 const FIXTURE_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -43,8 +44,7 @@ function makeSession(): StoredSession {
     userProfileIdentifier: "12345678-1234-1234-1234-1234567890ab",
     tenant: "MVP",
     refreshToken: "0.AXoA_remote_refresh_token_secret_9876543210",
-    mvpAccessToken:
-      "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJyZW1vdGUifQ.sig_remote_123456",
+    mvpAccessToken: makeFakeJwt({ sub: "remote" }, "sig_remote_123456"),
     mvpAccessTokenExpiresAt: now + 3600_000,
     refreshTokenIssuedAt: now,
     refreshTokenMaxExpiresAt: now + SPA_REFRESH_TOKEN_MAX_LIFETIME_MS,
@@ -237,6 +237,9 @@ describe("Vercel Streamable HTTP MCP & Remote Auth Routes", () => {
     const pkceStore = new MemoryPkceStateStore();
     let tokenCalls = 0;
 
+    const graphToken = makeFakeJwt({ sub: "g" }, "sig_graph");
+    const mvpToken = makeFakeJwt({ sub: "m" }, "sig_mvp_token");
+
     const mockFetch: typeof fetch = async (input) => {
       const url = String(input);
       if (url.includes("/oauth2/v2.0/token")) {
@@ -244,7 +247,7 @@ describe("Vercel Streamable HTTP MCP & Remote Auth Routes", () => {
         if (tokenCalls === 1) {
           return new Response(
             JSON.stringify({
-              access_token: "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJnIn0.sig_graph",
+              access_token: graphToken,
               refresh_token: "0.AXoA_graph_refresh_token_1234567890",
               expires_in: 3600,
             }),
@@ -253,7 +256,7 @@ describe("Vercel Streamable HTTP MCP & Remote Auth Routes", () => {
         }
         return new Response(
           JSON.stringify({
-            access_token: "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJtIn0.sig_mvp_token",
+            access_token: mvpToken,
             refresh_token: "0.AXoA_mvp_refresh_token_9876543210",
             expires_in: 28800,
           }),
@@ -323,7 +326,8 @@ describe("Vercel Streamable HTTP MCP & Remote Auth Routes", () => {
     assert.equal(completeRes.status, 200);
     const completeText = await completeRes.text();
     assert.ok(!completeText.includes("0.AXoA_"));
-    assert.ok(!completeText.includes("eyJhbGci"));
+    assert.ok(!completeText.includes(graphToken));
+    assert.ok(!completeText.includes(mvpToken));
     const completeJson = JSON.parse(completeText) as {
       loggedIn: boolean;
       status: { upn: string; userProfileId: number };

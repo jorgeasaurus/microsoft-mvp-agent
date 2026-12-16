@@ -16,6 +16,7 @@ import {
   createDefaultSessionStore,
   type StoredSession,
 } from "../dist/core/keychain.js";
+import { makeFakeJwt } from "./fake-tokens.ts";
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -70,7 +71,7 @@ describe("Cross-Platform (Windows, macOS, Linux) Support", () => {
         userProfileIdentifier: "11111111-2222-3333-4444-555555555555",
         tenant: "MVP",
         refreshToken: "0.AXoA_win_secret_refresh_token_1234567890",
-        mvpAccessToken: "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ3aW4ifQ.sig_win",
+        mvpAccessToken: makeFakeJwt({ sub: "win" }, "sig_win"),
         mvpAccessTokenExpiresAt: now + 3600_000,
         refreshTokenIssuedAt: now,
         refreshTokenMaxExpiresAt: now + SPA_REFRESH_TOKEN_MAX_LIFETIME_MS,

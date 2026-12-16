@@ -21,6 +21,7 @@ import {
   findPotentialDuplicates,
   validateAndSerializeActivity,
 } from "../dist/core/validation.js";
+import { makeFakeJwt } from "./fake-tokens.ts";
 
 const FIXTURE_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -40,7 +41,7 @@ function makeSession(overrides: Partial<StoredSession> = {}): StoredSession {
     userProfileIdentifier: "11111111-2222-3333-4444-555555555555",
     tenant: "MVP",
     refreshToken: "0.AXoA_fake_refresh_token_for_unit_tests_1234567890",
-    mvpAccessToken: "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.sig_initial_1234",
+    mvpAccessToken: makeFakeJwt({ sub: "test" }, "sig_initial_1234"),
     mvpAccessTokenExpiresAt: now + 3600_000,
     refreshTokenIssuedAt: now,
     refreshTokenMaxExpiresAt: now + SPA_REFRESH_TOKEN_MAX_LIFETIME_MS,
@@ -285,8 +286,7 @@ describe("401 Silent Refresh, SPA 24h Expiry, and Write-Safety Guards", () => {
         refreshHeaders = init?.headers;
         return new Response(
           JSON.stringify({
-            access_token:
-              "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJyZWZyZXNoZWQifQ.sig_new_5678",
+            access_token: makeFakeJwt({ sub: "refreshed" }, "sig_new_5678"),
             refresh_token: "0.AXoA_rotated_refresh_token_9876543210",
             expires_in: 3600,
           }),

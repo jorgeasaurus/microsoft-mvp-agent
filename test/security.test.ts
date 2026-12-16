@@ -5,9 +5,13 @@ import { MvpApiError } from "../dist/core/client.js";
 import { SPA_REFRESH_TOKEN_MAX_LIFETIME_MS } from "../dist/core/constants.js";
 import { MemorySessionStore } from "../dist/core/keychain.js";
 import { redactObject, redactSecrets } from "../dist/core/redact.js";
+import { makeFakeJwt } from "./fake-tokens.ts";
 
-const FAKE_JWT =
-  "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyMTIzIiwidXBuIjoidGVzdEBleGFtcGxlLmNvbSJ9.very_secret_signature_999999";
+const FAKE_JWT = makeFakeJwt(
+  { sub: "user123", upn: "test@example.com" },
+  "very_secret_signature_999999",
+  { alg: "RS256", typ: "JWT" }
+);
 const FAKE_RT = "0.AXoA_super_secret_entra_refresh_token_value_1234567890";
 const FAKE_VERIFIER = "super_secret_pkce_code_verifier_value";
 
