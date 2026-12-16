@@ -83,8 +83,9 @@ const rawSiteContent = JSON.parse(
 const meta = normalizeSiteContent(rawSiteContent, "bundled://sitecontent");
 
 const siteData = {
-  generatedAt: new Date().toISOString(),
+  schemaVersion: "1.0.0",
   source: "bundled",
+  snapshotSource: "test/fixtures/sitecontent.json",
   exitCodes: EXIT_CODES,
   mcpTools,
   activityTypes: meta.activityTypes.map((t) => ({

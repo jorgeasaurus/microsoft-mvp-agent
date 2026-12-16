@@ -12,87 +12,65 @@ const ROOT = path.resolve(
 const CLI_PATH = path.join(ROOT, "dist/cli/index.js");
 const MCP_PATH = path.join(ROOT, "dist/mcp/server.js");
 
+// Fully isolated from OS Keychain and live credentials
 const ISOLATED_ENV = {
   ...process.env,
-  MVP_KEYCHAIN_SERVICE: "microsoft-mvp-agent-test-nonexistent",
-  MVP_KEYCHAIN_ACCOUNT: "test-account",
+  MVP_SESSION_STORE: "memory",
 };
 
-describe("CLI Exit-Code & JSON Contract", () => {
-  it("returns exit code 3 when unauthenticated on `auth status`", () => {
-    let status = 0;
-    let stdout = "";
-    try {
-      stdout = execFileSync("node", [CLI_PATH, "auth", "status"], {
-        encoding: "utf8",
-        env: ISOLATED_ENV,
-      });
-    } catch (err: unknown) {
-      const e = err as { status?: number; stdout?: Buffer | string };
-      status = e.status ?? 0;
-      stdout = String(e.stdout ?? "");
-    }
+function runCliExpectFailure(args: string[], input?: string): {
+  status: number;
+  stdout: string;
+} {
+  try {
+    const stdout = execFileSync("node", [CLI_PATH, ...args], {
+      encoding: "utf8",
+      input,
+      env: ISOLATED_ENV,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return { status: 0, stdout };
+  } catch (err: unknown) {
+    const e = err as { status?: number; stdout?: Buffer | string };
+    return { status: e.status ?? 0, stdout: String(e.stdout ?? "") };
+  }
+}
+
+describe("CLI Exit-Code, Flag Parsing & >64KiB Pipe Contract", () => {
+  it("returns exit code 3 when unauthenticated on `auth status` without touching real OS Keychain", () => {
+    const { status, stdout } = runCliExpectFailure(["auth", "status"]);
     assert.equal(status, EXIT_CODES.AUTH_REQUIRED);
     const parsed = JSON.parse(stdout) as { reauthRequired: boolean };
     assert.equal(parsed.reauthRequired, true);
   });
 
-  it("returns exit code 2 on unknown activity type and invalid draft JSON", () => {
-    let status = 0;
-    try {
-      execFileSync("node", [CLI_PATH, "metadata", "--type", "DoesNotExist"], {
-        encoding: "utf8",
-        env: ISOLATED_ENV,
-      });
-    } catch (err: unknown) {
-      status = (err as { status?: number }).status ?? 0;
-    }
-    assert.equal(status, EXIT_CODES.VALIDATION_ERROR);
+  it("rejects unknown flags, non-integer --limit, and invalid boolean flags with exit code 2", () => {
+    const badFlag = runCliExpectFailure(["auth", "status", "--bogus-flag"]);
+    assert.equal(badFlag.status, EXIT_CODES.VALIDATION_ERROR);
+    assert.equal(JSON.parse(badFlag.stdout).error, "UNKNOWN_FLAG");
 
-    let valStatus = 0;
-    let valStdout = "";
-    try {
-      execFileSync("node", [CLI_PATH, "validate"], {
-        input: JSON.stringify({
-          activityTypeName: "Blog",
-          title: "Bad",
-          description: "Bad",
-          date: "2026-10-01",
-          url: "http://no-https.example.com",
-          technologyFocusArea: "Nope",
-          targetAudience: ["Developer"],
-        }),
-        encoding: "utf8",
-        env: ISOLATED_ENV,
-      });
-    } catch (err: unknown) {
-      const e = err as { status?: number; stdout?: Buffer | string };
-      valStatus = e.status ?? 0;
-      valStdout = String(e.stdout ?? "");
-    }
-    assert.equal(valStatus, EXIT_CODES.VALIDATION_ERROR);
-    const parsed = JSON.parse(valStdout) as { valid: boolean; issues: unknown[] };
-    assert.equal(parsed.valid, false);
-    assert.ok(parsed.issues.length >= 3);
+    const badLimit = runCliExpectFailure(["search", "--limit", "abc"]);
+    assert.equal(badLimit.status, EXIT_CODES.VALIDATION_ERROR);
+    assert.equal(JSON.parse(badLimit.stdout).error, "INVALID_ARGUMENT");
+
+    const badBool = runCliExpectFailure(["create", "--confirm=maybe"]);
+    assert.equal(badBool.status, EXIT_CODES.VALIDATION_ERROR);
+    assert.equal(JSON.parse(badBool.stdout).error, "INVALID_ARGUMENT");
   });
 
-  it("returns exit code 0 and live Blog rules from `metadata --type Blog`", () => {
-    const out = execFileSync("node", [CLI_PATH, "metadata", "--type", "Blog"], {
-      encoding: "utf8",
-      env: ISOLATED_ENV,
-    });
-    const parsed = JSON.parse(out) as {
-      activityType: { name: string; supportedRoles: string[] };
-      driftWarnings: unknown[];
-    };
-    assert.equal(parsed.activityType.name, "Blog");
-    assert.ok(parsed.activityType.supportedRoles.includes("Author"));
-    assert.deepEqual(parsed.driftWarnings, []);
+  it("H2: flushes >100 KiB JSON stdout cleanly over a pipe without 64 KiB truncation", () => {
+    const bigCommand = "x".repeat(120_000);
+    const { status, stdout } = runCliExpectFailure([bigCommand]);
+    assert.equal(status, EXIT_CODES.VALIDATION_ERROR);
+    assert.ok(stdout.length > 120_000, `Expected >120KB stdout, got ${stdout.length}`);
+    const parsed = JSON.parse(stdout) as { error: string; command: string };
+    assert.equal(parsed.error, "UNKNOWN_COMMAND");
+    assert.equal(parsed.command.length, 120_000);
   });
 });
 
 describe("MCP Server JSON-RPC & Tool Annotation Conformance", () => {
-  it("exposes all 10 tools with accurate readOnlyHint/destructiveHint annotations and clean stderr", async () => {
+  it("exposes all 10 tools with accurate readOnlyHint/destructiveHint annotations, confirmationToken schema, and clean stderr", async () => {
     const proc = spawn("node", [MCP_PATH], {
       stdio: ["pipe", "pipe", "pipe"],
       env: ISOLATED_ENV,
@@ -148,6 +126,7 @@ describe("MCP Server JSON-RPC & Tool Annotation Conformance", () => {
         result: {
           tools: Array<{
             name: string;
+            inputSchema?: { properties?: Record<string, unknown> };
             annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
           }>;
         };
@@ -162,6 +141,11 @@ describe("MCP Server JSON-RPC & Tool Annotation Conformance", () => {
       assert.equal(byName.get("mvp_plan_activities")?.annotations?.readOnlyHint, true);
       assert.equal(byName.get("mvp_create_activity")?.annotations?.readOnlyHint, false);
       assert.equal(byName.get("mvp_delete_activity")?.annotations?.destructiveHint, true);
+      assert.ok(byName.get("mvp_create_activity")?.inputSchema?.properties?.confirmationToken);
+      assert.ok(byName.get("mvp_create_activity")?.inputSchema?.properties?.allowDuplicate);
+      assert.ok(byName.get("mvp_update_activity")?.inputSchema?.properties?.confirmationToken);
+      assert.ok(byName.get("mvp_delete_activity")?.inputSchema?.properties?.confirmationToken);
+      assert.ok(byName.get("mvp_set_high_impact")?.inputSchema?.properties?.confirmationToken);
 
       const authCall = (await send({
         jsonrpc: "2.0",

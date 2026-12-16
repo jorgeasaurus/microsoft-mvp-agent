@@ -18,18 +18,18 @@
 ## MCP Tools (10 total — generated from src/mcp/server.ts)
 
 ### Read-Only (`readOnlyHint: true`)
-- `mvp_auth_status` — Check Microsoft MVP Keychain session state without exposing tokens. Reports whether silent refresh is available or `mvp auth login` is needed (SPA refresh tokens expire after 24h).
+- `mvp_auth_status` — Check Microsoft MVP credential session state without exposing tokens. Reports whether silent refresh is available or `mvp auth login` is needed (SPA refresh tokens expire after 24h).
 - `mvp_get_metadata` — Fetch live non-event MVP activity types, supported roles, technology focus areas, target audiences, Microsoft events, per-type SPA validation rules, and schema drift warnings from SiteContent/Activity/Common/Data.
 - `mvp_get_profile` — Fetch the authenticated user's MVP UserStatus and profile summary.
 - `mvp_search_activities` — Search existing Microsoft MVP activities with optional text, date range, type, technology area, target audience, and High Impact filters.
 - `mvp_get_activity` — Fetch a single MVP activity by ID along with editable/deletable flags and any schema drift warnings.
-- `mvp_plan_activities` — Validate one or more candidate MVP activities against live SiteContent taxonomies + SPA rules and check existing portal entries for duplicates without mutating the portal.
+- `mvp_plan_activities` — Validate one or more candidate MVP activities against live SiteContent taxonomies + SPA rules and check existing portal entries + intra-batch items for duplicates without mutating the portal.
 
 ### Mutating (all default to `confirm: false` dry-run preview)
-- `mvp_create_activity` — Validate, check duplicates, and preview (confirm=false) or submit (confirm=true) a new MVP activity with read-after-write verification. Always show the dry-run preview to the user before setting confirm=true.
-- `mvp_update_activity` — Enforce editable=true, compute a field diff preview (confirm=false), or apply the PUT update (confirm=true) with read-after-write verification.
-- `mvp_delete_activity` (`destructiveHint: true`, disabled remotely unless `ALLOW_REMOTE_DELETE=true`) — Enforce deletable=true and preview (confirm=false) or permanently delete (confirm=true) an MVP activity using ?isApplying=false with post-delete absence verification.
-- `mvp_set_high_impact` — Preview (confirm=false) or toggle (confirm=true) the isHighImpact flag on an MVP activity after checking highImpactToggleable.
+- `mvp_create_activity` — Validate, check duplicates, and preview (confirm=false -> returns confirmationToken) or submit (confirm=true with confirmationToken) a new MVP activity with read-after-write verification. High-confidence duplicates are blocked unless allowDuplicate=true.
+- `mvp_update_activity` — Enforce editable===true, preserve untouched server fields, compute a full field diff preview (confirm=false -> returns confirmationToken), or apply the PUT update (confirm=true with confirmationToken) with read-after-write verification.
+- `mvp_delete_activity` (`destructiveHint: true`, disabled remotely unless `ALLOW_REMOTE_DELETE=true`) — Enforce deletable===true and preview (confirm=false -> returns confirmationToken) or permanently delete (confirm=true with confirmationToken) an MVP activity using ?isApplying=false with HTTP 404 post-delete verification.
+- `mvp_set_high_impact` — Preview (confirm=false -> returns confirmationToken) or toggle (confirm=true with confirmationToken) the isHighImpact flag after checking highImpactToggleable===true and High Impact quota, with read-back verification.
 
 ## Supported Non-Event MVP Activity Types (13)
 

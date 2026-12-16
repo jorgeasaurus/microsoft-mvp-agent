@@ -16,10 +16,13 @@ const FAKE_RT = "0.AXoA_super_secret_entra_refresh_token_value_1234567890";
 const FAKE_VERIFIER = "super_secret_pkce_code_verifier_value";
 
 describe("Secret Redaction & Zero-Leak Guarantees", () => {
-  it("strips JWTs, Entra refresh tokens, Bearer headers, OAuth fragments, and key-value secrets", () => {
+  it("strips JWTs, Entra refresh tokens (0.A, 1.A, M.C5), camelCase/snake_case keys, Bearer headers, and OAuth fragments in error strings", () => {
+    const altRt1 = "1.AXoA_alternate_entra_refresh_token_value_1234567890";
+    const altRt2 = "M.C501_BAY.0.U.-Cg_live_consumer_refresh_token_9876543210";
     const dirty = [
       `Authorization: Bearer ${FAKE_JWT}`,
       `refresh_token="${FAKE_RT}"`,
+      `{"refreshToken":"${altRt1}","mvpAccessToken":"${altRt2}"}`,
       `code_verifier=${FAKE_VERIFIER}`,
       `https://mvp.microsoft.com/#code=0.AXoA_secret_auth_code_9999999&state=xyz`,
     ].join(" | ");
@@ -27,8 +30,28 @@ describe("Secret Redaction & Zero-Leak Guarantees", () => {
     const clean = redactSecrets(dirty);
     assert.ok(!clean.includes(FAKE_JWT));
     assert.ok(!clean.includes(FAKE_RT));
+    assert.ok(!clean.includes(altRt1));
+    assert.ok(!clean.includes(altRt2));
     assert.ok(!clean.includes(FAKE_VERIFIER));
     assert.ok(!clean.includes("secret_auth_code"));
+  });
+
+  it("preserves legitimate activity prose and normal URL query parameters in redactObject (M5)", () => {
+    const activity = {
+      title: "OAuth2 & Bearer authentication deep dive",
+      description:
+        "I explain Bearer authentication and how access_token: lifetimes work in Entra ID.",
+      url: "https://example.com/article?id=1&code=abc",
+      nested: {
+        refreshToken: FAKE_RT,
+        safeField: "ok",
+      },
+    };
+    const clean = redactObject(activity);
+    assert.equal(clean.description, activity.description);
+    assert.equal(clean.url, activity.url);
+    assert.equal(clean.nested.refreshToken, "[REDACTED]");
+    assert.equal(clean.nested.safeField, "ok");
   });
 
   it("deeply redacts sensitive keys in nested objects", () => {

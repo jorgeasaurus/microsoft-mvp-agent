@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  buildBrowserOpenCommand,
   findLocalChromiumBinary,
   getAuthBrowserProfileDir,
+  openUrlInDefaultBrowser,
 } from "../dist/core/auth.js";
 import { SPA_REFRESH_TOKEN_MAX_LIFETIME_MS } from "../dist/core/constants.js";
 import {
@@ -23,18 +26,88 @@ const ROOT = path.resolve(
   ".."
 );
 
+function makeSampleSession(): StoredSession {
+  const now = Date.now();
+  return {
+    upn: "platform-mvp@example.com",
+    userProfileId: 777,
+    userProfileIdentifier: "11111111-2222-3333-4444-555555555555",
+    tenant: "MVP",
+    refreshToken: "1.AXoA_platform_secret_refresh_token_1234567890",
+    mvpAccessToken: makeFakeJwt({ sub: "plat" }, "sig_plat_1234"),
+    mvpAccessTokenExpiresAt: now + 3600_000,
+    refreshTokenIssuedAt: now,
+    refreshTokenMaxExpiresAt: now + SPA_REFRESH_TOKEN_MAX_LIFETIME_MS,
+  };
+}
+
 describe("Cross-Platform (Windows, macOS, Linux) Support", () => {
   it("selects the appropriate OS credential store per platform", () => {
-    assert.ok(createDefaultSessionStore("darwin") instanceof MacOsKeychainStore);
-    assert.ok(
-      createDefaultSessionStore("win32") instanceof WindowsDpapiSessionStore
-    );
-    assert.ok(
-      createDefaultSessionStore("linux") instanceof LinuxSecretToolSessionStore
+    const prev = process.env.MVP_SESSION_STORE;
+    delete process.env.MVP_SESSION_STORE;
+    try {
+      assert.ok(createDefaultSessionStore("darwin") instanceof MacOsKeychainStore);
+      assert.ok(
+        createDefaultSessionStore("win32") instanceof WindowsDpapiSessionStore
+      );
+      assert.ok(
+        createDefaultSessionStore("linux") instanceof LinuxSecretToolSessionStore
+      );
+    } finally {
+      if (prev !== undefined) process.env.MVP_SESSION_STORE = prev;
+    }
+  });
+
+  it("H1: MacOsKeychainStore passes secrets over stdin (`security -i`) with zero tokens in argv or error messages", () => {
+    let savedB64 = "";
+    const seenArgs: string[][] = [];
+    const session = makeSampleSession();
+
+    const mockSecurity = (args: string[], input?: string): string => {
+      seenArgs.push(args);
+      if (args[0] === "-i") {
+        assert.ok(!args.join(" ").includes(session.refreshToken));
+        const match = input?.match(/-w "([A-Za-z0-9+/=]+)"/);
+        assert.ok(match?.[1], "Expected base64 payload on stdin");
+        savedB64 = match[1]!;
+        return "";
+      }
+      if (args[0] === "find-generic-password") {
+        if (!savedB64) {
+          const err = Object.assign(new Error("not found"), { status: 44 });
+          throw err;
+        }
+        return savedB64;
+      }
+      if (args[0] === "delete-generic-password") {
+        savedB64 = "";
+        return "";
+      }
+      throw new Error("unexpected");
+    };
+
+    const store = new MacOsKeychainStore("mvp-test-svc", "mvp-test-acct", mockSecurity);
+    assert.equal(store.load(), null);
+    store.save(session);
+    assert.deepEqual(store.load(), session);
+    assert.equal(seenArgs[1]?.[0], "-i");
+
+    // Failing security call must NOT leak token in thrown error
+    const failingStore = new MacOsKeychainStore("mvp-test-svc", "mvp-test-acct", () => {
+      throw new Error(`Command failed: security -i with ${session.refreshToken}`);
+    });
+    assert.throws(
+      () => failingStore.save(session),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.ok(!err.message.includes(session.refreshToken));
+        assert.ok(err.message.includes("macOS Keychain"));
+        return true;
+      }
     );
   });
 
-  it("WindowsDpapiSessionStore passes secrets strictly via stdin and round-trips CurrentUser DPAPI", () => {
+  it("WindowsDpapiSessionStore passes secrets strictly via UTF-8 stdin and throws on corrupt decrypt", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mvp-dpapi-test-"));
     const dpapiFile = path.join(tmpDir, "session.dpapi");
     const calls: Array<{ args: string[]; input?: string }> = [];
@@ -43,8 +116,8 @@ describe("Cross-Platform (Windows, macOS, Linux) Support", () => {
       calls.push({ args, input });
       const cmd = args.join(" ");
       if (cmd.includes("ProtectedData]::Protect")) {
-        // Ensure plaintext secret is NEVER in CLI args
-        assert.ok(!cmd.includes("0.AXoA_win_secret"));
+        assert.ok(!cmd.includes("1.AXoA_platform_secret"));
+        assert.ok(cmd.includes("UTF8Encoding"));
         assert.ok(cmd.includes("DataProtectionScope]::CurrentUser"));
         return Buffer.from(`DPAPI:${input ?? ""}`, "utf8").toString("base64");
       }
@@ -63,20 +136,7 @@ describe("Cross-Platform (Windows, macOS, Linux) Support", () => {
       });
 
       assert.equal(store.load(), null);
-
-      const now = Date.now();
-      const session: StoredSession = {
-        upn: "win-mvp@example.com",
-        userProfileId: 777,
-        userProfileIdentifier: "11111111-2222-3333-4444-555555555555",
-        tenant: "MVP",
-        refreshToken: "0.AXoA_win_secret_refresh_token_1234567890",
-        mvpAccessToken: makeFakeJwt({ sub: "win" }, "sig_win"),
-        mvpAccessTokenExpiresAt: now + 3600_000,
-        refreshTokenIssuedAt: now,
-        refreshTokenMaxExpiresAt: now + SPA_REFRESH_TOKEN_MAX_LIFETIME_MS,
-      };
-
+      const session = makeSampleSession();
       store.save(session);
       assert.ok(fs.existsSync(dpapiFile));
       const diskContents = fs.readFileSync(dpapiFile, "utf8");
@@ -86,12 +146,60 @@ describe("Cross-Platform (Windows, macOS, Linux) Support", () => {
       assert.deepEqual(loaded, session);
       assert.equal(calls.length, 2);
 
+      // Corrupt DPAPI file fails closed with sanitized error instead of silent null
+      fs.writeFileSync(dpapiFile, "NOT_VALID_DPAPI");
+      assert.throws(() => store.load(), /Windows DPAPI/);
+
       store.clear();
       assert.equal(fs.existsSync(dpapiFile), false);
       assert.equal(store.load(), null);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("LinuxSecretToolSessionStore passes secrets over stdin and distinguishes missing vs keyring errors", () => {
+    let saved = "";
+    const session = makeSampleSession();
+    const store = new LinuxSecretToolSessionStore(
+      "mvp-linux-svc",
+      "mvp-linux-acct",
+      (args, input) => {
+        if (args[0] === "store") {
+          assert.ok(!args.join(" ").includes(session.refreshToken));
+          saved = input ?? "";
+          return "";
+        }
+        if (args[0] === "lookup") {
+          if (!saved) throw Object.assign(new Error("missing"), { status: 1 });
+          return saved;
+        }
+        saved = "";
+        return "";
+      }
+    );
+    assert.equal(store.load(), null);
+    store.save(session);
+    assert.deepEqual(store.load(), session);
+    store.clear();
+    assert.equal(store.load(), null);
+  });
+
+  it("M6: quotes '&' in Windows PowerShell Start-Process URL and handles missing opener safely", () => {
+    const url = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=abc&state=xyz&scope=openid";
+    const winCmd = buildBrowserOpenCommand(url, "win32");
+    assert.equal(winCmd.command, "powershell.exe");
+    const cmdArg = winCmd.args[winCmd.args.length - 1]!;
+    assert.equal(cmdArg, `Start-Process '${url}'`);
+
+    // Missing opener (e.g. ENOENT on Linux without xdg-open) must not crash with uncaught error
+    assert.doesNotThrow(() => {
+      openUrlInDefaultBrowser(url, "linux", () => {
+        const fakeChild = Object.assign(new EventEmitter(), { unref() {} });
+        queueMicrotask(() => fakeChild.emit("error", new Error("spawn xdg-open ENOENT")));
+        return fakeChild;
+      });
+    });
   });
 
   it("discovers Windows Edge/Chrome paths and uses LOCALAPPDATA for browser auth profile", () => {

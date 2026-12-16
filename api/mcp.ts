@@ -4,7 +4,28 @@ import {
   handleMcpRequest,
 } from "../src/vercel/handlers.js";
 
-async function dispatch(request: Request): Promise<Response> {
+function methodNotAllowed(): Response {
+  return new Response(
+    JSON.stringify(
+      {
+        error: "METHOD_NOT_ALLOWED",
+        message: "Stateless MCP endpoint accepts POST only.",
+      },
+      null,
+      2
+    ),
+    {
+      status: 405,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        Allow: "POST",
+      },
+    }
+  );
+}
+
+export async function POST(request: Request): Promise<Response> {
   try {
     return await handleMcpRequest(request, createDepsFromEnv());
   } catch (err) {
@@ -12,14 +33,10 @@ async function dispatch(request: Request): Promise<Response> {
   }
 }
 
-export async function POST(request: Request): Promise<Response> {
-  return dispatch(request);
+export async function GET(): Promise<Response> {
+  return methodNotAllowed();
 }
 
-export async function GET(request: Request): Promise<Response> {
-  return dispatch(request);
-}
-
-export async function DELETE(request: Request): Promise<Response> {
-  return dispatch(request);
+export async function DELETE(): Promise<Response> {
+  return methodNotAllowed();
 }

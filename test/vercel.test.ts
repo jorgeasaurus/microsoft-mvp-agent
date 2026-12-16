@@ -12,16 +12,21 @@ import {
 import { MemorySessionStore, type StoredSession } from "../dist/core/keychain.js";
 import {
   MemoryPkceStateStore,
+  RemoteConfigError,
   UpstashRedisSessionStore,
   decryptJson,
   encryptJson,
   parseEncryptionKey,
 } from "../dist/core/remote-store.js";
 import {
+  createDepsFromEnv,
+  handleAuthLoginGet,
   handleAuthLoginRequest,
   handleAuthPushRequest,
+  handleConfigError,
   handleMcpRequest,
   handleMetadataRequest,
+  resetPublicMetadataCache,
 } from "../dist/vercel/handlers.js";
 import { makeFakeJwt } from "./fake-tokens.ts";
 
@@ -52,21 +57,34 @@ function makeSession(): StoredSession {
 }
 
 describe("AES-256-GCM Encryption & Upstash Redis SessionStore", () => {
-  it("encrypts and decrypts payloads and rejects tampered ciphertexts", () => {
+  it("encrypts/decrypts payloads with AAD, rejects tampered ciphertexts, wrong AAD, and short IV/tags", () => {
     const key = parseEncryptionKey(ENC_KEY_HEX);
-    const enc = encryptJson({ hello: "world", secret: "0.AXoA_test" }, key);
+    const enc = encryptJson(
+      { hello: "world", secret: "0.AXoA_test" },
+      key,
+      "mvp:session:default"
+    );
     assert.ok(!enc.includes("0.AXoA_test"));
-    assert.deepEqual(decryptJson(enc, key), {
+    assert.ok(enc.startsWith("v2."));
+    assert.deepEqual(decryptJson(enc, key, "mvp:session:default"), {
       hello: "world",
       secret: "0.AXoA_test",
     });
 
+    // Wrong AAD (e.g. swapping PKCE & session envelopes) must fail
+    assert.throws(() => decryptJson(enc, key, "mvp:pkce:state1"));
+
+    // Tampered ciphertext must fail
     const parts = enc.split(".");
     parts[3] = parts[3]!.slice(0, -2) + "AA";
-    assert.throws(() => decryptJson(parts.join("."), key));
+    assert.throws(() => decryptJson(parts.join("."), key, "mvp:session:default"));
+
+    // Short authTag must fail explicitly
+    const shortTag = [parts[0], parts[1], Buffer.from("short").toString("base64url"), enc.split(".")[3]].join(".");
+    assert.throws(() => decryptJson(shortTag, key, "mvp:session:default"), /tag length/);
   });
 
-  it("stores encrypted sessions with <=24h TTL and single-use PKCE state via Upstash REST", async () => {
+  it("stores encrypted sessions with <=24h TTL and atomic GETDEL PKCE state via Upstash REST", async () => {
     const kv = new Map<string, string>();
     const commands: Array<Array<string | number>> = [];
 
@@ -83,6 +101,11 @@ describe("AES-256-GCM Encryption & Upstash Redis SessionStore", () => {
           JSON.stringify({ result: kv.get(String(key)) ?? null }),
           { status: 200 }
         );
+      }
+      if (op === "GETDEL") {
+        const val = kv.get(String(key)) ?? null;
+        kv.delete(String(key));
+        return new Response(JSON.stringify({ result: val }), { status: 200 });
       }
       if (op === "DEL") {
         kv.delete(String(key));
@@ -105,7 +128,7 @@ describe("AES-256-GCM Encryption & Upstash Redis SessionStore", () => {
 
     // Ciphertext stored in Redis must never contain plaintext tokens
     const rawStored = kv.get("mvp:session:default")!;
-    assert.ok(rawStored.startsWith("v1."));
+    assert.ok(rawStored.startsWith("v2."));
     assert.ok(!rawStored.includes(session.refreshToken));
     assert.ok(!rawStored.includes(session.mvpAccessToken!));
 
@@ -115,7 +138,7 @@ describe("AES-256-GCM Encryption & Upstash Redis SessionStore", () => {
     const loaded = await store.load();
     assert.deepEqual(loaded, session);
 
-    // PKCE state is single-use
+    // PKCE state is single-use via atomic GETDEL
     await store.savePending("state-1", {
       codeVerifier: "verifier-secret",
       redirectUri: "https://mvp.microsoft.com",
@@ -123,6 +146,7 @@ describe("AES-256-GCM Encryption & Upstash Redis SessionStore", () => {
     });
     const first = await store.consumePending("state-1");
     assert.equal(first?.codeVerifier, "verifier-secret");
+    assert.ok(commands.some((c) => c[0] === "GETDEL" && c[1] === "mvp:pkce:state-1"));
     const second = await store.consumePending("state-1");
     assert.equal(second, null);
   });
@@ -340,6 +364,68 @@ describe("Vercel Streamable HTTP MCP & Remote Auth Routes", () => {
 
 describe("Vercel Landing Page, /api/metadata & Contract Parity", () => {
   const repoRoot = path.resolve(FIXTURE_DIR, "../..");
+
+  it("enforces M8/M9/Low remote hardening: 405 on GET/DELETE /mcp, >=32-byte key, config vs runtime errors, CSP on /login, DELETE /api/auth/push, and /api/metadata query rejection", async () => {
+    const store = new MemorySessionStore(makeSession());
+
+    // Stateless MCP returns 405 on GET and DELETE
+    const getRes = await handleMcpRequest(
+      new Request("https://mvp.vercel.app/api/mcp", { method: "GET" }),
+      { store, apiKey: API_KEY }
+    );
+    assert.equal(getRes.status, 405);
+    assert.equal(getRes.headers.get("allow"), "POST");
+
+    const delMcpRes = await handleMcpRequest(
+      new Request("https://mvp.vercel.app/api/mcp", { method: "DELETE" }),
+      { store, apiKey: API_KEY }
+    );
+    assert.equal(delMcpRes.status, 405);
+
+    // Short MCP_API_KEY (<32 bytes) rejected at config time
+    assert.throws(
+      () =>
+        createDepsFromEnv({
+          MCP_API_KEY: "too-short",
+          SESSION_ENCRYPTION_KEY: ENC_KEY_HEX,
+          UPSTASH_REDIS_REST_URL: "https://mock.upstash.io",
+          UPSTASH_REDIS_REST_TOKEN: "tok",
+        }),
+      RemoteConfigError
+    );
+
+    // handleConfigError separates 503 (no env var names) from 502 runtime errors
+    const cfgRes = handleConfigError(new RemoteConfigError("missing key"));
+    assert.equal(cfgRes.status, 503);
+    const cfgText = await cfgRes.text();
+    assert.ok(!cfgText.includes("UPSTASH_REDIS_REST_TOKEN"));
+    const runtimeRes = handleConfigError(new Error("Redis connection refused"));
+    assert.equal(runtimeRes.status, 502);
+
+    // /login HTML includes strict CSP + Referrer-Policy
+    const loginHtmlRes = handleAuthLoginGet();
+    assert.equal(loginHtmlRes.status, 200);
+    assert.ok(loginHtmlRes.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"));
+    assert.equal(loginHtmlRes.headers.get("referrer-policy"), "no-referrer");
+
+    // DELETE /api/auth/push clears remote session
+    const clearRes = await handleAuthPushRequest(
+      new Request("https://mvp.vercel.app/api/auth/push", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${API_KEY}` },
+      }),
+      { store, apiKey: API_KEY }
+    );
+    assert.equal(clearRes.status, 200);
+    assert.equal(store.load(), null);
+
+    // M9: /api/metadata rejects query strings (prevents CDN cache bypass)
+    resetPublicMetadataCache();
+    const badMetaRes = await handleMetadataRequest(
+      new Request("https://mvp.vercel.app/api/metadata?bust=123", { method: "GET" })
+    );
+    assert.equal(badMetaRes.status, 400);
+  });
 
   it("serves public cached live SiteContent via handleMetadataRequest", async () => {
     const mockFetch: typeof fetch = async () =>

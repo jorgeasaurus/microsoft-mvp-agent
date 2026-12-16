@@ -6,9 +6,12 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { AuthRequiredError, MvpAuthManager } from "../core/auth.js";
 import { MvpApiClient } from "../core/client.js";
-import { createDefaultSessionStore, type SessionStore } from "../core/keychain.js";
+import {
+  createDefaultSessionStore,
+  type SessionStore,
+} from "../core/keychain.js";
 import { redactObject, safeErrorMessage } from "../core/redact.js";
-import { ActivityDraftSchema } from "../core/validation.js";
+import { ActivityDraftSchema, ActivityPatchSchema } from "../core/validation.js";
 
 function toToolResult(payload: unknown, isError = false) {
   return {
@@ -43,10 +46,15 @@ export function createMvpMcpServer(options?: {
   store?: SessionStore;
   fetchImpl?: typeof fetch;
   allowDelete?: boolean;
+  confirmationSecret?: string | Buffer;
 }): McpServer {
   const store = options?.store ?? createDefaultSessionStore();
   const auth = new MvpAuthManager({ store, fetchImpl: options?.fetchImpl });
-  const client = new MvpApiClient({ auth, fetchImpl: options?.fetchImpl });
+  const client = new MvpApiClient({
+    auth,
+    fetchImpl: options?.fetchImpl,
+    confirmationSecret: options?.confirmationSecret,
+  });
   const allowDelete = options?.allowDelete ?? true;
 
   const server = new McpServer({
@@ -59,7 +67,7 @@ export function createMvpMcpServer(options?: {
     {
       title: "MVP Auth Status",
       description:
-        "Check Microsoft MVP Keychain session state without exposing tokens. Reports whether silent refresh is available or `mvp auth login` is needed (SPA refresh tokens expire after 24h).",
+        "Check Microsoft MVP credential session state without exposing tokens. Reports whether silent refresh is available or `mvp auth login` is needed (SPA refresh tokens expire after 24h).",
       inputSchema: {},
       annotations: {
         readOnlyHint: true,
@@ -68,7 +76,13 @@ export function createMvpMcpServer(options?: {
         openWorldHint: false,
       },
     },
-    async () => toToolResult(await auth.getStatus())
+    async () => {
+      try {
+        return toToolResult(await auth.getStatus());
+      } catch (err) {
+        return toErrorResult(err);
+      }
+    }
   );
 
   server.registerTool(
@@ -198,7 +212,7 @@ export function createMvpMcpServer(options?: {
     {
       title: "Plan & Validate Activity Batch (Dry Run)",
       description:
-        "Validate one or more candidate MVP activities against live SiteContent taxonomies + SPA rules and check existing portal entries for duplicates without mutating the portal.",
+        "Validate one or more candidate MVP activities against live SiteContent taxonomies + SPA rules and check existing portal entries + intra-batch items for duplicates without mutating the portal.",
       inputSchema: {
         drafts: z.array(ActivityDraftSchema).min(1),
         skipDuplicateCheck: z.boolean().optional().default(false),
@@ -225,14 +239,29 @@ export function createMvpMcpServer(options?: {
     {
       title: "Create MVP Activity (Dry-Run Default)",
       description:
-        "Validate, check duplicates, and preview (confirm=false) or submit (confirm=true) a new MVP activity with read-after-write verification. Always show the dry-run preview to the user before setting confirm=true.",
+        "Validate, check duplicates, and preview (confirm=false -> returns confirmationToken) or submit (confirm=true with confirmationToken) a new MVP activity with read-after-write verification. High-confidence duplicates are blocked unless allowDuplicate=true.",
       inputSchema: {
         draft: ActivityDraftSchema,
         confirm: z
           .boolean()
           .optional()
           .default(false)
-          .describe("Must be true only after explicit user approval of dry-run preview"),
+          .describe(
+            "Must be true only after explicit user approval of the dry-run preview"
+          ),
+        confirmationToken: z
+          .string()
+          .optional()
+          .describe(
+            "Short-lived HMAC token returned by the prior confirm=false dry-run preview"
+          ),
+        allowDuplicate: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe(
+            "Explicitly override high-confidence duplicate block after user review"
+          ),
         skipDuplicateCheck: z.boolean().optional().default(false),
       },
       annotations: {
@@ -242,10 +271,18 @@ export function createMvpMcpServer(options?: {
         openWorldHint: true,
       },
     },
-    async ({ draft, confirm, skipDuplicateCheck }) => {
+    async ({
+      draft,
+      confirm,
+      confirmationToken,
+      allowDuplicate,
+      skipDuplicateCheck,
+    }) => {
       try {
         const result = await client.createActivity(draft, {
           confirm,
+          confirmationToken,
+          allowDuplicate,
           skipDuplicateCheck,
         });
         return toToolResult(result, !result.valid);
@@ -260,11 +297,17 @@ export function createMvpMcpServer(options?: {
     {
       title: "Update MVP Activity (Dry-Run Default)",
       description:
-        "Enforce editable=true, compute a field diff preview (confirm=false), or apply the PUT update (confirm=true) with read-after-write verification.",
+        "Enforce editable===true, preserve untouched server fields, compute a full field diff preview (confirm=false -> returns confirmationToken), or apply the PUT update (confirm=true with confirmationToken) with read-after-write verification.",
       inputSchema: {
         id: z.number().int().positive(),
-        patch: ActivityDraftSchema.partial(),
+        patch: ActivityPatchSchema,
         confirm: z.boolean().optional().default(false),
+        confirmationToken: z
+          .string()
+          .optional()
+          .describe(
+            "Short-lived HMAC token returned by the prior confirm=false dry-run preview"
+          ),
       },
       annotations: {
         readOnlyHint: false,
@@ -273,9 +316,12 @@ export function createMvpMcpServer(options?: {
         openWorldHint: true,
       },
     },
-    async ({ id, patch, confirm }) => {
+    async ({ id, patch, confirm, confirmationToken }) => {
       try {
-        const result = await client.updateActivity(id, patch, { confirm });
+        const result = await client.updateActivity(id, patch, {
+          confirm,
+          confirmationToken,
+        });
         return toToolResult(result, !result.valid);
       } catch (err) {
         return toErrorResult(err);
@@ -289,10 +335,16 @@ export function createMvpMcpServer(options?: {
       {
         title: "Delete MVP Activity (Dry-Run Default)",
         description:
-          "Enforce deletable=true and preview (confirm=false) or permanently delete (confirm=true) an MVP activity using ?isApplying=false with post-delete absence verification.",
+          "Enforce deletable===true and preview (confirm=false -> returns confirmationToken) or permanently delete (confirm=true with confirmationToken) an MVP activity using ?isApplying=false with HTTP 404 post-delete verification.",
         inputSchema: {
           id: z.number().int().positive(),
           confirm: z.boolean().optional().default(false),
+          confirmationToken: z
+            .string()
+            .optional()
+            .describe(
+              "Short-lived HMAC token returned by the prior confirm=false dry-run preview"
+            ),
         },
         annotations: {
           readOnlyHint: false,
@@ -301,9 +353,12 @@ export function createMvpMcpServer(options?: {
           openWorldHint: true,
         },
       },
-      async ({ id, confirm }) => {
+      async ({ id, confirm, confirmationToken }) => {
         try {
-          const result = await client.deleteActivity(id, { confirm });
+          const result = await client.deleteActivity(id, {
+            confirm,
+            confirmationToken,
+          });
           return toToolResult(result, !result.valid);
         } catch (err) {
           return toErrorResult(err);
@@ -317,11 +372,17 @@ export function createMvpMcpServer(options?: {
     {
       title: "Toggle High Impact Flag (Dry-Run Default)",
       description:
-        "Preview (confirm=false) or toggle (confirm=true) the isHighImpact flag on an MVP activity after checking highImpactToggleable.",
+        "Preview (confirm=false -> returns confirmationToken) or toggle (confirm=true with confirmationToken) the isHighImpact flag after checking highImpactToggleable===true and High Impact quota, with read-back verification.",
       inputSchema: {
         id: z.number().int().positive(),
         isHighImpact: z.boolean(),
         confirm: z.boolean().optional().default(false),
+        confirmationToken: z
+          .string()
+          .optional()
+          .describe(
+            "Short-lived HMAC token returned by the prior confirm=false dry-run preview"
+          ),
       },
       annotations: {
         readOnlyHint: false,
@@ -330,9 +391,12 @@ export function createMvpMcpServer(options?: {
         openWorldHint: true,
       },
     },
-    async ({ id, isHighImpact, confirm }) => {
+    async ({ id, isHighImpact, confirm, confirmationToken }) => {
       try {
-        const result = await client.setHighImpact(id, isHighImpact, { confirm });
+        const result = await client.setHighImpact(id, isHighImpact, {
+          confirm,
+          confirmationToken,
+        });
         return toToolResult(result, !result.valid);
       } catch (err) {
         return toErrorResult(err);

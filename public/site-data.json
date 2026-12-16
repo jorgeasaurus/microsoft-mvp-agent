@@ -1,6 +1,7 @@
 {
-  "generatedAt": "2026-12-16T16:01:33.311Z",
+  "schemaVersion": "1.0.0",
   "source": "bundled",
+  "snapshotSource": "test/fixtures/sitecontent.json",
   "exitCodes": {
     "OK": 0,
     "VALIDATION_ERROR": 2,
@@ -11,7 +12,7 @@
     {
       "name": "mvp_auth_status",
       "title": "MVP Auth Status",
-      "description": "Check Microsoft MVP Keychain session state without exposing tokens. Reports whether silent refresh is available or `mvp auth login` is needed (SPA refresh tokens expire after 24h).",
+      "description": "Check Microsoft MVP credential session state without exposing tokens. Reports whether silent refresh is available or `mvp auth login` is needed (SPA refresh tokens expire after 24h).",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -56,7 +57,7 @@
     {
       "name": "mvp_plan_activities",
       "title": "Plan & Validate Activity Batch (Dry Run)",
-      "description": "Validate one or more candidate MVP activities against live SiteContent taxonomies + SPA rules and check existing portal entries for duplicates without mutating the portal.",
+      "description": "Validate one or more candidate MVP activities against live SiteContent taxonomies + SPA rules and check existing portal entries + intra-batch items for duplicates without mutating the portal.",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -65,7 +66,7 @@
     {
       "name": "mvp_create_activity",
       "title": "Create MVP Activity (Dry-Run Default)",
-      "description": "Validate, check duplicates, and preview (confirm=false) or submit (confirm=true) a new MVP activity with read-after-write verification. Always show the dry-run preview to the user before setting confirm=true.",
+      "description": "Validate, check duplicates, and preview (confirm=false -> returns confirmationToken) or submit (confirm=true with confirmationToken) a new MVP activity with read-after-write verification. High-confidence duplicates are blocked unless allowDuplicate=true.",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
@@ -74,7 +75,7 @@
     {
       "name": "mvp_update_activity",
       "title": "Update MVP Activity (Dry-Run Default)",
-      "description": "Enforce editable=true, compute a field diff preview (confirm=false), or apply the PUT update (confirm=true) with read-after-write verification.",
+      "description": "Enforce editable===true, preserve untouched server fields, compute a full field diff preview (confirm=false -> returns confirmationToken), or apply the PUT update (confirm=true with confirmationToken) with read-after-write verification.",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -83,7 +84,7 @@
     {
       "name": "mvp_delete_activity",
       "title": "Delete MVP Activity (Dry-Run Default)",
-      "description": "Enforce deletable=true and preview (confirm=false) or permanently delete (confirm=true) an MVP activity using ?isApplying=false with post-delete absence verification.",
+      "description": "Enforce deletable===true and preview (confirm=false -> returns confirmationToken) or permanently delete (confirm=true with confirmationToken) an MVP activity using ?isApplying=false with HTTP 404 post-delete verification.",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -92,7 +93,7 @@
     {
       "name": "mvp_set_high_impact",
       "title": "Toggle High Impact Flag (Dry-Run Default)",
-      "description": "Preview (confirm=false) or toggle (confirm=true) the isHighImpact flag on an MVP activity after checking highImpactToggleable.",
+      "description": "Preview (confirm=false -> returns confirmationToken) or toggle (confirm=true with confirmationToken) the isHighImpact flag after checking highImpactToggleable===true and High Impact quota, with read-back verification.",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,

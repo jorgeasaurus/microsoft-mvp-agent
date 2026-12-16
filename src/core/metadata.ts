@@ -6,6 +6,9 @@ import {
   type ActivityTypeRule,
 } from "./constants.js";
 
+const DEFAULT_METADATA_TTL_MS = 30 * 60 * 1000;
+const DEFAULT_METADATA_TIMEOUT_MS = 15_000;
+
 export interface SiteContentActivityRole {
   name: string;
   activityRoleLocKey: string;
@@ -127,39 +130,66 @@ export function normalizeSiteContent(
 
 export class MetadataCache {
   private cached: NormalizedMvpMetadata | null = null;
+  private cachedAt = 0;
   private readonly baseUrl: string;
   private readonly tenant: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly ttlMs: number;
+  private readonly timeoutMs: number;
+  private readonly nowFn: () => number;
 
   constructor(options?: {
     baseUrl?: string;
     tenant?: string;
     fetchImpl?: typeof fetch;
+    ttlMs?: number;
+    timeoutMs?: number;
+    nowFn?: () => number;
   }) {
     this.baseUrl = (options?.baseUrl ?? MVP_API_BASE).replace(/\/$/, "");
     this.tenant = options?.tenant ?? DEFAULT_TENANT;
     this.fetchImpl = options?.fetchImpl ?? fetch;
+    this.ttlMs = options?.ttlMs ?? DEFAULT_METADATA_TTL_MS;
+    this.timeoutMs = options?.timeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS;
+    this.nowFn = options?.nowFn ?? (() => Date.now());
   }
 
   async get(forceRefresh = false): Promise<NormalizedMvpMetadata> {
-    if (this.cached && !forceRefresh) {
+    const now = this.nowFn();
+    if (this.cached && !forceRefresh && now - this.cachedAt < this.ttlMs) {
       return this.cached;
     }
     const url = `${this.baseUrl}/SiteContent/Activity/Common/Data?tenant=${encodeURIComponent(this.tenant)}`;
     const res = await this.fetchImpl(url, {
       headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok) {
       throw new Error(
         `SiteContent metadata request failed with HTTP ${res.status}`
       );
     }
-    const raw = (await res.json()) as SiteContentRawResponse;
-    this.cached = normalizeSiteContent(raw, url, this.tenant);
+    const text = await res.text();
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new Error("SiteContent metadata endpoint returned non-JSON response.");
+    }
+    if (!raw || typeof raw !== "object") {
+      throw new Error("SiteContent metadata endpoint returned unexpected payload.");
+    }
+    this.cached = normalizeSiteContent(
+      raw as SiteContentRawResponse,
+      url,
+      this.tenant
+    );
+    this.cachedAt = now;
     return this.cached;
   }
 
   clear(): void {
     this.cached = null;
+    this.cachedAt = 0;
   }
 }

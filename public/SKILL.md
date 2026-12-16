@@ -36,15 +36,16 @@ Check if `~/.config/microsoft-mvp/editorial.md` (or `%USERPROFILE%\.config\micro
 ## 4. Dry-Run Plan & Mandatory Confirmation Gate
 
 1. For one or more candidate creates, write a draft JSON array and run:
-   - `mvp plan --file <drafts.json>` (or `mvp_plan_activities`)
-   - For updates/deletes/high-impact toggles, run without `--confirm` (`confirm: false`) first to generate the diff/preview.
-2. Fix any validation errors (exit code `2`) and resolve any flagged `duplicates`.
+   - `mvp plan --file <drafts.json>` (or `mvp_plan_activities`) for batch validation + existing-profile & intra-batch duplicate detection.
+   - Before each mutation, run the dry-run preview (`confirm: false` / omit `--confirm`) to obtain its short-lived HMAC `confirmationToken` (bound to the exact action, payload, and current server record hash).
+2. Fix any validation errors (exit code `2`) and resolve any flagged `duplicates`. High-confidence duplicates are blocked at execution time unless `allowDuplicate: true` / `--allow-duplicate` is explicitly approved.
 3. **HARD STOP BEFORE ANY MUTATION:** Present a clear summary table to the user showing every proposed action (create/update/delete/high-impact), activity type, title, date, technology focus area, public description, private notes, metrics, any duplicate flags, and field diffs.
 4. Wait for explicit user approval (batch confirmation for the reviewed plan, or per-item changes). Never pass `--confirm` / `confirm: true` without approval.
 
 ## 5. Execute & Verify Read-After-Write
 
-1. After approval, execute the confirmed actions (`mvp create --file ... --confirm`, `mvp update <id> --file ... --confirm`, `mvp delete <id> --confirm`, `mvp high-impact set <id> <true|false> --confirm`).
-   - Respect portal lock flags: never force updates when `editable=false` or deletes when `deletable=false`.
-2. Inspect `savedActivity`, `readAfterWriteMismatches`, and `driftWarnings` returned by every confirmed write.
+1. After approval, execute the confirmed actions passing the `confirmationToken` from the dry-run preview (`mvp create --file ... --confirm --confirm-token <token>`, `mvp update <id> --file ... --confirm --confirm-token <token>`, `mvp delete <id> --confirm --confirm-token <token>`, `mvp high-impact set <id> <true|false> --confirm --confirm-token <token>`).
+   - Respect portal lock flags: updates require `editable === true`, deletes require `deletable === true`, and High Impact toggles require `highImpactToggleable === true`.
+2. Inspect `verification`, `savedActivity`, `readAfterWriteMismatches`, and `driftWarnings` returned by every confirmed write.
+   - If `mode === "executed"` and `verification === "failed"`, **do NOT blindly retry**—the write already succeeded on the server; inspect the returned `activityId` or run `mvp search` first.
 3. Report the saved activity IDs, any field mismatches or drift warnings, and confirm every approved item was verified on read-back.

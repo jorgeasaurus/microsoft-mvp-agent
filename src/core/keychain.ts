@@ -24,68 +24,131 @@ export interface SessionStore {
 
 const DEFAULT_SERVICE = "microsoft-mvp-agent";
 const DEFAULT_ACCOUNT = "oauth-session";
+const SAFE_KEYCHAIN_ID_RE = /^[A-Za-z0-9._-]+$/;
 
+function assertSafeKeychainId(label: string, value: string): string {
+  if (!SAFE_KEYCHAIN_ID_RE.test(value)) {
+    throw new Error(
+      `Invalid ${label}: only letters, numbers, '.', '_', and '-' are allowed.`
+    );
+  }
+  return value;
+}
+
+function getExitStatus(err: unknown): number | undefined {
+  if (err && typeof err === "object" && "status" in err) {
+    const s = (err as { status?: unknown }).status;
+    return typeof s === "number" ? s : undefined;
+  }
+  return undefined;
+}
+
+export type ExecCommandFn = (args: string[], input?: string) => string;
+
+function defaultExecSecurity(args: string[], input?: string): string {
+  return execFileSync("security", args, {
+    encoding: "utf8",
+    input,
+    stdio: [input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+  });
+}
+
+function defaultExecSecretTool(args: string[], input?: string): string {
+  return execFileSync("secret-tool", args, {
+    encoding: "utf8",
+    input,
+    stdio: [input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+  });
+}
+
+/**
+ * macOS Keychain session store.
+ * Writes base64-encoded session JSON strictly via stdin (`security -i`) so
+ * tokens never appear in process argv (`ps`) or command-failure error messages.
+ */
 export class MacOsKeychainStore implements SessionStore {
   private readonly service: string;
   private readonly account: string;
+  private readonly execSecurity: ExecCommandFn;
 
   constructor(
     service = process.env.MVP_KEYCHAIN_SERVICE || DEFAULT_SERVICE,
-    account = process.env.MVP_KEYCHAIN_ACCOUNT || DEFAULT_ACCOUNT
+    account = process.env.MVP_KEYCHAIN_ACCOUNT || DEFAULT_ACCOUNT,
+    execSecurity: ExecCommandFn = defaultExecSecurity
   ) {
-    this.service = service;
-    this.account = account;
+    this.service = assertSafeKeychainId("keychain service", service);
+    this.account = assertSafeKeychainId("keychain account", account);
+    this.execSecurity = execSecurity;
   }
 
   load(): StoredSession | null {
+    let raw: string;
     try {
-      const raw = execFileSync(
-        "security",
-        ["find-generic-password", "-a", this.account, "-s", this.service, "-w"],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
-      ).trim();
-      if (!raw) return null;
-      return JSON.parse(raw) as StoredSession;
-    } catch {
-      return null;
-    }
-  }
-
-  save(session: StoredSession): void {
-    const payload = JSON.stringify(session);
-    execFileSync(
-      "security",
-      [
-        "add-generic-password",
-        "-U",
+      raw = this.execSecurity([
+        "find-generic-password",
         "-a",
         this.account,
         "-s",
         this.service,
         "-w",
-        payload,
-      ],
-      { stdio: ["ignore", "ignore", "pipe"] }
+      ]).trim();
+    } catch (err) {
+      // Exit code 44 is errSecItemNotFound
+      if (getExitStatus(err) === 44) {
+        return null;
+      }
+      throw new Error(
+        "Failed to read MVP session from macOS Keychain (ensure Keychain is unlocked and accessible)."
+      );
+    }
+
+    if (!raw) return null;
+
+    try {
+      const jsonText = raw.startsWith("{")
+        ? raw
+        : Buffer.from(raw, "base64").toString("utf8");
+      return JSON.parse(jsonText) as StoredSession;
+    } catch {
+      throw new Error(
+        "Stored macOS Keychain MVP session is corrupted. Run `mvp auth login`."
+      );
+    }
+  }
+
+  save(session: StoredSession): void {
+    const encoded = Buffer.from(JSON.stringify(session), "utf8").toString(
+      "base64"
     );
+    const stdinCmd = `add-generic-password -U -a "${this.account}" -s "${this.service}" -w "${encoded}"\n`;
+    try {
+      this.execSecurity(["-i"], stdinCmd);
+    } catch {
+      throw new Error(
+        "Failed to save MVP session to macOS Keychain (ensure Keychain is unlocked and accessible)."
+      );
+    }
   }
 
   clear(): void {
     try {
-      execFileSync(
-        "security",
-        ["delete-generic-password", "-a", this.account, "-s", this.service],
-        { stdio: ["ignore", "ignore", "ignore"] }
-      );
-    } catch {
-      // Already absent
+      this.execSecurity([
+        "delete-generic-password",
+        "-a",
+        this.account,
+        "-s",
+        this.service,
+      ]);
+    } catch (err) {
+      if (getExitStatus(err) === 44) {
+        return;
+      }
+      throw new Error("Failed to clear MVP session from macOS Keychain.");
     }
   }
 }
 
-export type ExecPowerShellFn = (
-  args: string[],
-  input?: string
-) => string;
+export type ExecPowerShellFn = (args: string[], input?: string) => string;
 
 function defaultExecPowerShell(args: string[], input?: string): string {
   const binaries = ["pwsh.exe", "powershell.exe"];
@@ -108,8 +171,8 @@ function defaultExecPowerShell(args: string[], input?: string): string {
 /**
  * Windows OS credential store backed by Windows DPAPI
  * (System.Security.Cryptography.ProtectedData, DataProtectionScope::CurrentUser).
- * Plaintext session JSON is passed strictly over stdin so secrets never appear
- * in command-line arguments or process audit logs.
+ * Plaintext session JSON is passed strictly over UTF-8 stdin so secrets never
+ * appear in command-line arguments or process audit logs.
  */
 export class WindowsDpapiSessionStore implements SessionStore {
   readonly filePath: string;
@@ -130,7 +193,8 @@ export class WindowsDpapiSessionStore implements SessionStore {
       path.join(os.homedir(), "AppData", "Local");
     const safeName = `${service}-${account}`.replace(/[^a-zA-Z0-9._-]/g, "_");
     this.filePath =
-      options?.filePath ?? path.join(baseDir, "microsoft-mvp-agent", `${safeName}.dpapi`);
+      options?.filePath ??
+      path.join(baseDir, "microsoft-mvp-agent", `${safeName}.dpapi`);
     this.execPs = options?.execPs ?? defaultExecPowerShell;
   }
 
@@ -141,6 +205,8 @@ export class WindowsDpapiSessionStore implements SessionStore {
       if (!protectedB64) return null;
       const script = [
         "$ErrorActionPreference = 'Stop'",
+        "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)",
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
         "Add-Type -AssemblyName System.Security",
         "$b64 = [Console]::In.ReadToEnd().Trim()",
         "$bytes = [Convert]::FromBase64String($b64)",
@@ -154,25 +220,36 @@ export class WindowsDpapiSessionStore implements SessionStore {
       if (!raw) return null;
       return JSON.parse(raw) as StoredSession;
     } catch {
-      return null;
+      throw new Error(
+        "Failed to decrypt Windows DPAPI MVP session (file corrupted or created by another Windows user). Run `mvp auth login`."
+      );
     }
   }
 
   save(session: StoredSession): void {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const payload = JSON.stringify(session);
-    const script = [
-      "$ErrorActionPreference = 'Stop'",
-      "Add-Type -AssemblyName System.Security",
-      "$plain = [System.Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd())",
-      "$protected = [System.Security.Cryptography.ProtectedData]::Protect($plain, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
-      "[Console]::Out.Write([Convert]::ToBase64String($protected))",
-    ].join("; ");
-    const protectedB64 = this.execPs(
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      payload
-    ).trim();
-    fs.writeFileSync(this.filePath, protectedB64, { encoding: "utf8", mode: 0o600 });
+    try {
+      fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+      const payload = JSON.stringify(session);
+      const script = [
+        "$ErrorActionPreference = 'Stop'",
+        "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)",
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
+        "Add-Type -AssemblyName System.Security",
+        "$plain = [System.Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd())",
+        "$protected = [System.Security.Cryptography.ProtectedData]::Protect($plain, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
+        "[Console]::Out.Write([Convert]::ToBase64String($protected))",
+      ].join("; ");
+      const protectedB64 = this.execPs(
+        ["-NoProfile", "-NonInteractive", "-Command", script],
+        payload
+      ).trim();
+      fs.writeFileSync(this.filePath, protectedB64, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+    } catch {
+      throw new Error("Failed to save MVP session using Windows DPAPI.");
+    }
   }
 
   clear(): void {
@@ -190,56 +267,77 @@ export class WindowsDpapiSessionStore implements SessionStore {
 export class LinuxSecretToolSessionStore implements SessionStore {
   private readonly service: string;
   private readonly account: string;
+  private readonly execSecretTool: ExecCommandFn;
 
   constructor(
     service = process.env.MVP_KEYCHAIN_SERVICE || DEFAULT_SERVICE,
-    account = process.env.MVP_KEYCHAIN_ACCOUNT || DEFAULT_ACCOUNT
+    account = process.env.MVP_KEYCHAIN_ACCOUNT || DEFAULT_ACCOUNT,
+    execSecretTool: ExecCommandFn = defaultExecSecretTool
   ) {
-    this.service = service;
-    this.account = account;
+    this.service = assertSafeKeychainId("keychain service", service);
+    this.account = assertSafeKeychainId("keychain account", account);
+    this.execSecretTool = execSecretTool;
   }
 
   load(): StoredSession | null {
+    let raw: string;
     try {
-      const raw = execFileSync(
-        "secret-tool",
-        ["lookup", "service", this.service, "account", this.account],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
-      ).trim();
-      if (!raw) return null;
-      return JSON.parse(raw) as StoredSession;
-    } catch {
-      return null;
-    }
-  }
-
-  save(session: StoredSession): void {
-    execFileSync(
-      "secret-tool",
-      [
-        "store",
-        "--label",
-        `Microsoft MVP Session (${this.account})`,
+      raw = this.execSecretTool([
+        "lookup",
         "service",
         this.service,
         "account",
         this.account,
-      ],
-      {
-        input: JSON.stringify(session),
-        encoding: "utf8",
-        stdio: ["pipe", "ignore", "pipe"],
+      ]).trim();
+    } catch (err) {
+      // secret-tool returns status 1 when no matching item exists
+      if (getExitStatus(err) === 1) {
+        return null;
       }
-    );
+      throw new Error(
+        "Failed to read MVP session via Linux secret-tool (ensure libsecret/keyring is unlocked)."
+      );
+    }
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as StoredSession;
+    } catch {
+      throw new Error(
+        "Stored Linux Secret Service MVP session is corrupted. Run `mvp auth login`."
+      );
+    }
+  }
+
+  save(session: StoredSession): void {
+    try {
+      this.execSecretTool(
+        [
+          "store",
+          "--label",
+          `Microsoft MVP Session (${this.account})`,
+          "service",
+          this.service,
+          "account",
+          this.account,
+        ],
+        JSON.stringify(session)
+      );
+    } catch {
+      throw new Error(
+        "Failed to save MVP session via Linux secret-tool (ensure libsecret/keyring is available)."
+      );
+    }
   }
 
   clear(): void {
     try {
-      execFileSync(
-        "secret-tool",
-        ["clear", "service", this.service, "account", this.account],
-        { stdio: ["ignore", "ignore", "ignore"] }
-      );
+      this.execSecretTool([
+        "clear",
+        "service",
+        this.service,
+        "account",
+        this.account,
+      ]);
     } catch {
       // Already absent
     }
@@ -269,6 +367,9 @@ export class MemorySessionStore implements SessionStore {
 export function createDefaultSessionStore(
   platform: NodeJS.Platform = process.platform
 ): SessionStore {
+  if (process.env.MVP_SESSION_STORE === "memory") {
+    return new MemorySessionStore();
+  }
   if (platform === "darwin") {
     return new MacOsKeychainStore();
   }

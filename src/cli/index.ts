@@ -13,30 +13,131 @@ import { createDefaultSessionStore } from "../core/keychain.js";
 import { redactObject, safeErrorMessage } from "../core/redact.js";
 import { validateAndSerializeActivity } from "../core/validation.js";
 
-function emitJson(payload: unknown, exitCode: number = EXIT_CODES.OK): never {
-  process.stdout.write(JSON.stringify(redactObject(payload), null, 2) + "\n");
-  process.exit(exitCode);
+class CliExit extends Error {
+  readonly code: number;
+  constructor(code: number) {
+    super(`CLI_EXIT_${code}`);
+    this.code = code;
+  }
+}
+
+async function emitJson(
+  payload: unknown,
+  exitCode: number = EXIT_CODES.OK
+): Promise<never> {
+  const text = JSON.stringify(redactObject(payload), null, 2) + "\n";
+  await new Promise<void>((resolve, reject) => {
+    process.stdout.write(text, "utf8", (err) => {
+      if (err) reject(err);
+      else resolve();
+    });
+  });
+  throw new CliExit(exitCode);
+}
+
+interface FlagSpec {
+  valueFlags?: string[];
+  boolFlags?: string[];
+}
+
+async function validateFlags(args: string[], spec: FlagSpec): Promise<void> {
+  const valueFlags = new Set(spec.valueFlags ?? []);
+  const boolFlags = new Set(spec.boolFlags ?? []);
+
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    if (!token.startsWith("--")) continue;
+
+    const eqIdx = token.indexOf("=");
+    const flagName = eqIdx >= 0 ? token.slice(0, eqIdx) : token;
+    const inlineVal = eqIdx >= 0 ? token.slice(eqIdx + 1) : undefined;
+
+    if (valueFlags.has(flagName)) {
+      if (inlineVal === undefined) {
+        if (i + 1 >= args.length || args[i + 1]!.startsWith("--")) {
+          await emitJson(
+            {
+              error: "INVALID_ARGUMENT",
+              message: `Flag ${flagName} requires a value.`,
+            },
+            EXIT_CODES.VALIDATION_ERROR
+          );
+        }
+        i++;
+      }
+      continue;
+    }
+
+    if (boolFlags.has(flagName)) {
+      if (inlineVal !== undefined) {
+        if (inlineVal !== "true" && inlineVal !== "false") {
+          await emitJson(
+            {
+              error: "INVALID_ARGUMENT",
+              message: `Boolean flag ${flagName} expects 'true' or 'false' (got '${inlineVal}').`,
+            },
+            EXIT_CODES.VALIDATION_ERROR
+          );
+        }
+      } else if (
+        i + 1 < args.length &&
+        (args[i + 1] === "true" || args[i + 1] === "false")
+      ) {
+        i++;
+      }
+      continue;
+    }
+
+    await emitJson(
+      {
+        error: "UNKNOWN_FLAG",
+        flag: flagName,
+        message: `Unknown flag '${flagName}'.`,
+      },
+      EXIT_CODES.VALIDATION_ERROR
+    );
+  }
 }
 
 function getFlagValue(args: string[], flag: string): string | undefined {
-  const idx = args.indexOf(flag);
-  if (idx < 0 || idx + 1 >= args.length) return undefined;
-  return args[idx + 1];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    if (token === flag && i + 1 < args.length) {
+      return args[i + 1];
+    }
+    if (token.startsWith(`${flag}=`)) {
+      return token.slice(flag.length + 1);
+    }
+  }
+  return undefined;
 }
 
 function getAllFlagValues(args: string[], flag: string): string[] {
   const values: string[] = [];
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === flag && i + 1 < args.length) {
+    const token = args[i]!;
+    if (token === flag && i + 1 < args.length) {
       values.push(args[i + 1]!);
       i++;
+    } else if (token.startsWith(`${flag}=`)) {
+      values.push(token.slice(flag.length + 1));
     }
   }
   return values;
 }
 
-function hasFlag(args: string[], flag: string): boolean {
-  return args.includes(flag);
+function hasBoolFlag(args: string[], flag: string): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    if (token === flag) {
+      const next = args[i + 1];
+      if (next === "false") return false;
+      return true;
+    }
+    if (token === `${flag}=true`) return true;
+    if (token === `${flag}=false`) return false;
+  }
+  return false;
 }
 
 function readJsonInput(args: string[]): unknown {
@@ -47,10 +148,16 @@ function readJsonInput(args: string[]): unknown {
   return JSON.parse(raw);
 }
 
-function parsePositiveInt(raw: string | undefined, label: string): number {
+async function parsePositiveInt(
+  raw: string | undefined,
+  label: string
+): Promise<number> {
   if (!raw || !/^[1-9]\d*$/.test(raw)) {
-    emitJson(
-      { error: "INVALID_ARGUMENT", message: `Expected positive integer for ${label}` },
+    await emitJson(
+      {
+        error: "INVALID_ARGUMENT",
+        message: `Expected positive integer for ${label}`,
+      },
       EXIT_CODES.VALIDATION_ERROR
     );
   }
@@ -62,20 +169,20 @@ const USAGE = {
   exitCodes: EXIT_CODES,
   commands: [
     "mvp auth status",
-    "mvp auth login [--manual] [--push] [--remote <url>] [--api-key <key>]",
-    "mvp auth push [--remote <url>] [--api-key <key>]",
-    "mvp auth logout",
+    "mvp auth login [--manual] [--push] [--remote <url>]",
+    "mvp auth push [--remote <url>]",
+    "mvp auth logout [--remote <url>]",
     "mvp profile",
     "mvp metadata [--type <ActivityTypeName>] [--refresh]",
     "mvp search [--query <text>] [--type <name>] [--tech <area>] [--audience <name>] [--from <iso>] [--to <iso>] [--high-impact] [--limit <n>] [--page <n>]",
     "mvp get <activityId>",
     "mvp validate [--file <draft.json> | stdin]",
     "mvp plan --file <drafts.json> [--skip-duplicate-check]",
-    "mvp create [--file <draft.json> | stdin] [--confirm] [--skip-duplicate-check]",
-    "mvp update <activityId> [--file <patch.json> | stdin] [--confirm]",
-    "mvp delete <activityId> [--confirm]",
+    "mvp create [--file <draft.json> | stdin] [--confirm --confirm-token <token>] [--allow-duplicate] [--skip-duplicate-check]",
+    "mvp update <activityId> [--file <patch.json> | stdin] [--confirm --confirm-token <token>]",
+    "mvp delete <activityId> [--confirm --confirm-token <token>]",
     "mvp high-impact list",
-    "mvp high-impact set <activityId> <true|false> [--confirm]",
+    "mvp high-impact set <activityId> <true|false> [--confirm --confirm-token <token>]",
   ],
 };
 
@@ -83,7 +190,7 @@ async function main(): Promise<void> {
   const [, , cmd, ...args] = process.argv;
 
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
-    emitJson(USAGE, EXIT_CODES.OK);
+    await emitJson(USAGE, EXIT_CODES.OK);
   }
 
   const store = createDefaultSessionStore();
@@ -92,21 +199,31 @@ async function main(): Promise<void> {
 
   if (cmd === "auth") {
     const sub = args[0];
+    const subArgs = args.slice(1);
 
-    const pushSessionToRemote = async (): Promise<unknown> => {
+    const resolveRemoteCreds = async (): Promise<{
+      remoteBase: string;
+      apiKey: string;
+    }> => {
       const remoteBase = (
-        getFlagValue(args, "--remote") ??
+        getFlagValue(subArgs, "--remote") ??
         process.env.MVP_REMOTE_URL ??
         ""
       ).replace(/\/$/, "");
+      const cliApiKey = getFlagValue(subArgs, "--api-key");
+      if (cliApiKey) {
+        process.stderr.write(
+          "Warning: passing --api-key on the command line exposes it in process listings. Prefer MVP_REMOTE_API_KEY env var.\n"
+        );
+      }
       const apiKey =
-        getFlagValue(args, "--api-key") ??
+        cliApiKey ??
         process.env.MVP_REMOTE_API_KEY ??
         process.env.MCP_API_KEY ??
         "";
 
       if (!remoteBase || !remoteBase.startsWith("https://")) {
-        emitJson(
+        await emitJson(
           {
             error: "INVALID_REMOTE_URL",
             message:
@@ -116,7 +233,7 @@ async function main(): Promise<void> {
         );
       }
       if (!apiKey) {
-        emitJson(
+        await emitJson(
           {
             error: "MISSING_API_KEY",
             message:
@@ -125,7 +242,11 @@ async function main(): Promise<void> {
           EXIT_CODES.VALIDATION_ERROR
         );
       }
+      return { remoteBase, apiKey };
+    };
 
+    const pushSessionToRemote = async (): Promise<unknown> => {
+      const { remoteBase, apiKey } = await resolveRemoteCreds();
       const session = await auth.getValidSession(false);
       const res = await fetch(`${remoteBase}/api/auth/push`, {
         method: "POST",
@@ -134,6 +255,8 @@ async function main(): Promise<void> {
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify(session),
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
       });
       const body = (await res.json()) as Record<string, unknown>;
       if (!res.ok) {
@@ -144,27 +267,62 @@ async function main(): Promise<void> {
       return body;
     };
 
+    const clearRemoteSession = async (): Promise<unknown> => {
+      const { remoteBase, apiKey } = await resolveRemoteCreds();
+      const res = await fetch(`${remoteBase}/api/auth/push`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = (await res.json()) as Record<string, unknown>;
+      if (!res.ok) {
+        throw new Error(
+          `Remote auth logout failed (HTTP ${res.status}): ${String(body.message ?? body.error ?? "unknown")}`
+        );
+      }
+      return body;
+    };
+
     if (sub === "status") {
+      await validateFlags(subArgs, {});
       const status = await auth.getStatus();
-      emitJson(
+      await emitJson(
         status,
         status.reauthRequired ? EXIT_CODES.AUTH_REQUIRED : EXIT_CODES.OK
       );
     }
 
     if (sub === "logout") {
+      await validateFlags(subArgs, {
+        valueFlags: ["--remote", "--api-key"],
+      });
       await auth.logout();
-      emitJson({ loggedOut: true });
+      const clearRemote = Boolean(getFlagValue(subArgs, "--remote"));
+      const remoteLogout = clearRemote ? await clearRemoteSession() : undefined;
+      await emitJson({
+        loggedOut: true,
+        ...(remoteLogout ? { remoteLogout } : {}),
+      });
     }
 
     if (sub === "push") {
+      await validateFlags(subArgs, {
+        valueFlags: ["--remote", "--api-key"],
+      });
       const pushed = await pushSessionToRemote();
-      emitJson(pushed);
+      await emitJson(pushed);
     }
 
     if (sub === "login") {
-      const manual = hasFlag(args, "--manual");
-      const shouldPush = hasFlag(args, "--push");
+      await validateFlags(subArgs, {
+        valueFlags: ["--remote", "--api-key"],
+        boolFlags: ["--manual", "--push"],
+      });
+      const manual = hasBoolFlag(subArgs, "--manual");
+      const shouldPush = hasBoolFlag(subArgs, "--push");
       const pkce = buildPkceAuthRequest();
       let code: string;
       if (manual) {
@@ -184,21 +342,21 @@ async function main(): Promise<void> {
       }
       await auth.exchangeAuthorizationCode(code, pkce);
       const remotePush = shouldPush ? await pushSessionToRemote() : undefined;
-      emitJson({
+      await emitJson({
         loggedIn: true,
         status: await auth.getStatus(),
         ...(remotePush ? { remotePush } : {}),
       });
     }
 
-    emitJson(
+    await emitJson(
       {
         error: "USAGE",
         subcommands: [
           "status",
           "login [--manual] [--push]",
           "push [--remote <url>]",
-          "logout",
+          "logout [--remote <url>]",
         ],
       },
       EXIT_CODES.VALIDATION_ERROR
@@ -206,13 +364,17 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "metadata") {
+    await validateFlags(args, {
+      valueFlags: ["--type"],
+      boolFlags: ["--refresh"],
+    });
     const filterType = getFlagValue(args, "--type");
-    const forceRefresh = hasFlag(args, "--refresh");
+    const forceRefresh = hasBoolFlag(args, "--refresh");
     const meta = await client.getMetadata(forceRefresh);
     if (filterType) {
       const found = meta.activityTypes.find((t) => t.name === filterType);
       if (!found) {
-        emitJson(
+        await emitJson(
           {
             error: "UNKNOWN_ACTIVITY_TYPE",
             requested: filterType,
@@ -221,7 +383,7 @@ async function main(): Promise<void> {
           EXIT_CODES.VALIDATION_ERROR
         );
       }
-      emitJson({
+      await emitJson({
         fetchedAt: meta.fetchedAt,
         activityType: found,
         targetAudiences: meta.targetAudiences,
@@ -229,17 +391,37 @@ async function main(): Promise<void> {
         driftWarnings: meta.driftWarnings,
       });
     }
-    emitJson(meta);
+    await emitJson(meta);
   }
 
   if (cmd === "profile") {
+    await validateFlags(args, {});
     const profile = await client.getProfileSummary();
-    emitJson(profile);
+    await emitJson(profile);
   }
 
   if (cmd === "search") {
+    await validateFlags(args, {
+      valueFlags: [
+        "--query",
+        "--type",
+        "--tech",
+        "--audience",
+        "--from",
+        "--to",
+        "--limit",
+        "--page",
+      ],
+      boolFlags: ["--high-impact"],
+    });
     const limitRaw = getFlagValue(args, "--limit");
     const pageRaw = getFlagValue(args, "--page");
+    const pageSize = limitRaw
+      ? await parsePositiveInt(limitRaw, "--limit")
+      : 100;
+    const pageIndex = pageRaw
+      ? await parsePositiveInt(pageRaw, "--page")
+      : 1;
     const result = await client.searchActivities({
       searchKey: getFlagValue(args, "--query"),
       type: getAllFlagValues(args, "--type"),
@@ -247,68 +429,92 @@ async function main(): Promise<void> {
       targetAudience: getAllFlagValues(args, "--audience"),
       startDate: getFlagValue(args, "--from"),
       endDate: getFlagValue(args, "--to"),
-      isHighImpact: hasFlag(args, "--high-impact") ? true : undefined,
-      pageSize: limitRaw ? Number(limitRaw) : 100,
-      pageIndex: pageRaw ? Number(pageRaw) : 1,
+      isHighImpact: hasBoolFlag(args, "--high-impact") ? true : undefined,
+      pageSize,
+      pageIndex,
     });
-    emitJson(result);
+    await emitJson(result);
   }
 
   if (cmd === "get") {
-    const id = parsePositiveInt(args[0], "activityId");
+    const id = await parsePositiveInt(args[0], "activityId");
+    await validateFlags(args.slice(1), {});
     const detail = await client.getActivity(id);
-    emitJson(detail);
+    await emitJson(detail);
   }
 
   if (cmd === "validate") {
+    await validateFlags(args, { valueFlags: ["--file"] });
     const draft = readJsonInput(args);
     const meta = await client.getMetadata();
     const res = validateAndSerializeActivity(draft, meta);
-    emitJson(res, res.valid ? EXIT_CODES.OK : EXIT_CODES.VALIDATION_ERROR);
+    await emitJson(res, res.valid ? EXIT_CODES.OK : EXIT_CODES.VALIDATION_ERROR);
   }
 
   if (cmd === "plan") {
+    await validateFlags(args, {
+      valueFlags: ["--file"],
+      boolFlags: ["--skip-duplicate-check"],
+    });
     const raw = readJsonInput(args);
     const drafts = Array.isArray(raw) ? raw : [raw];
     const plan = await client.planBatch(drafts, {
-      skipDuplicateCheck: hasFlag(args, "--skip-duplicate-check"),
+      skipDuplicateCheck: hasBoolFlag(args, "--skip-duplicate-check"),
     });
-    emitJson(
+    await emitJson(
       plan,
       plan.invalidCount > 0 ? EXIT_CODES.VALIDATION_ERROR : EXIT_CODES.OK
     );
   }
 
   if (cmd === "create") {
+    await validateFlags(args, {
+      valueFlags: ["--file", "--confirm-token"],
+      boolFlags: ["--confirm", "--allow-duplicate", "--skip-duplicate-check"],
+    });
     const draft = readJsonInput(args);
     const result = await client.createActivity(draft, {
-      confirm: hasFlag(args, "--confirm"),
-      skipDuplicateCheck: hasFlag(args, "--skip-duplicate-check"),
+      confirm: hasBoolFlag(args, "--confirm"),
+      confirmationToken: getFlagValue(args, "--confirm-token"),
+      allowDuplicate: hasBoolFlag(args, "--allow-duplicate"),
+      skipDuplicateCheck: hasBoolFlag(args, "--skip-duplicate-check"),
     });
-    emitJson(
+    await emitJson(
       result,
       result.valid ? EXIT_CODES.OK : EXIT_CODES.VALIDATION_ERROR
     );
   }
 
   if (cmd === "update") {
-    const id = parsePositiveInt(args[0], "activityId");
-    const patch = readJsonInput(args.slice(1)) as Record<string, unknown>;
-    const result = await client.updateActivity(id, patch, {
-      confirm: hasFlag(args, "--confirm"),
+    const id = await parsePositiveInt(args[0], "activityId");
+    const rest = args.slice(1);
+    await validateFlags(rest, {
+      valueFlags: ["--file", "--confirm-token"],
+      boolFlags: ["--confirm"],
     });
-    emitJson(
+    const patch = readJsonInput(rest) as Record<string, unknown>;
+    const result = await client.updateActivity(id, patch, {
+      confirm: hasBoolFlag(rest, "--confirm"),
+      confirmationToken: getFlagValue(rest, "--confirm-token"),
+    });
+    await emitJson(
       result,
       result.valid ? EXIT_CODES.OK : EXIT_CODES.VALIDATION_ERROR
     );
   }
 
   if (cmd === "delete") {
-    const id = parsePositiveInt(args[0], "activityId");
-    const result = await client.deleteActivity(id, {
-      confirm: hasFlag(args, "--confirm"),
+    const id = await parsePositiveInt(args[0], "activityId");
+    const rest = args.slice(1);
+    await validateFlags(rest, {
+      valueFlags: ["--confirm-token"],
+      boolFlags: ["--confirm"],
     });
-    emitJson(
+    const result = await client.deleteActivity(id, {
+      confirm: hasBoolFlag(rest, "--confirm"),
+      confirmationToken: getFlagValue(rest, "--confirm-token"),
+    });
+    await emitJson(
       result,
       result.valid ? EXIT_CODES.OK : EXIT_CODES.VALIDATION_ERROR
     );
@@ -317,62 +523,88 @@ async function main(): Promise<void> {
   if (cmd === "high-impact") {
     const sub = args[0];
     if (sub === "list") {
+      await validateFlags(args.slice(1), {});
       const items = await client.listHighImpact();
-      emitJson({ count: items.length, contributions: items });
+      await emitJson({ count: items.length, contributions: items });
     }
     if (sub === "set") {
-      const id = parsePositiveInt(args[1], "activityId");
+      const id = await parsePositiveInt(args[1], "activityId");
       const valRaw = args[2];
       if (valRaw !== "true" && valRaw !== "false") {
-        emitJson(
+        await emitJson(
           { error: "INVALID_ARGUMENT", message: "Expected true or false" },
           EXIT_CODES.VALIDATION_ERROR
         );
       }
-      const result = await client.setHighImpact(id, valRaw === "true", {
-        confirm: hasFlag(args, "--confirm"),
+      const rest = args.slice(3);
+      await validateFlags(rest, {
+        valueFlags: ["--confirm-token"],
+        boolFlags: ["--confirm"],
       });
-      emitJson(
+      const result = await client.setHighImpact(id, valRaw === "true", {
+        confirm: hasBoolFlag(rest, "--confirm"),
+        confirmationToken: getFlagValue(rest, "--confirm-token"),
+      });
+      await emitJson(
         result,
         result.valid ? EXIT_CODES.OK : EXIT_CODES.VALIDATION_ERROR
       );
     }
-    emitJson(
-      { error: "USAGE", subcommands: ["list", "set <id> <true|false> [--confirm]"] },
+    await emitJson(
+      {
+        error: "USAGE",
+        subcommands: [
+          "list",
+          "set <id> <true|false> [--confirm --confirm-token <token>]",
+        ],
+      },
       EXIT_CODES.VALIDATION_ERROR
     );
   }
 
-  emitJson(
+  await emitJson(
     { error: "UNKNOWN_COMMAND", command: cmd, usage: USAGE.commands },
     EXIT_CODES.VALIDATION_ERROR
   );
 }
 
-main().catch((err) => {
-  if (err instanceof AuthRequiredError) {
-    emitJson(
-      {
-        error: err.code,
-        message: safeErrorMessage(err),
-        reauthCommand: "mvp auth login",
-      },
-      EXIT_CODES.AUTH_REQUIRED
-    );
-  }
-  if (err instanceof MvpApiError) {
-    emitJson(
-      {
-        error: "MVP_API_ERROR",
-        status: err.status,
-        endpoint: err.endpoint,
-        message: safeErrorMessage(err),
-      },
-      EXIT_CODES.API_OR_RUNTIME_ERROR
-    );
-  }
-  emitJson(
-    { error: "RUNTIME_ERROR", message: safeErrorMessage(err) },
-    EXIT_CODES.API_OR_RUNTIME_ERROR
-  );
-});
+main()
+  .catch(async (err) => {
+    if (err instanceof CliExit) {
+      process.exitCode = err.code;
+      return;
+    }
+    try {
+      if (err instanceof AuthRequiredError) {
+        await emitJson(
+          {
+            error: err.code,
+            message: safeErrorMessage(err),
+            reauthCommand: "mvp auth login",
+          },
+          EXIT_CODES.AUTH_REQUIRED
+        );
+      }
+      if (err instanceof MvpApiError) {
+        await emitJson(
+          {
+            error: "MVP_API_ERROR",
+            status: err.status,
+            endpoint: err.endpoint,
+            message: safeErrorMessage(err),
+          },
+          EXIT_CODES.API_OR_RUNTIME_ERROR
+        );
+      }
+      await emitJson(
+        { error: "RUNTIME_ERROR", message: safeErrorMessage(err) },
+        EXIT_CODES.API_OR_RUNTIME_ERROR
+      );
+    } catch (exitErr) {
+      if (exitErr instanceof CliExit) {
+        process.exitCode = exitErr.code;
+        return;
+      }
+      process.exitCode = EXIT_CODES.API_OR_RUNTIME_ERROR;
+    }
+  });

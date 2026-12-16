@@ -1,10 +1,10 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
+import type { Readable, Writable } from "node:stream";
 import {
   DEFAULT_TENANT,
   ENTRA_AUTHORIZE_URL,
@@ -19,6 +19,8 @@ import {
 } from "./constants.js";
 import type { SessionStore, StoredSession } from "./keychain.js";
 import { redactSecrets } from "./redact.js";
+
+const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
 
 export class AuthRequiredError extends Error {
   readonly code: "NO_SESSION" | "SPA_REFRESH_EXPIRED" | "REFRESH_FAILED";
@@ -217,55 +219,11 @@ export function getAuthBrowserProfileDir(
   );
 }
 
-async function getFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === "string") {
-        srv.close(() => reject(new Error("Failed to allocate ephemeral port")));
-        return;
-      }
-      const { port } = addr;
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
-async function waitForCdpTarget(
-  port: number,
-  timeoutMs = 15_000
-): Promise<string> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
-      if (res.ok) {
-        const targets = (await res.json()) as Array<{
-          type?: string;
-          webSocketDebuggerUrl?: string;
-        }>;
-        const page = targets.find(
-          (t) => t.type === "page" && t.webSocketDebuggerUrl
-        );
-        if (page?.webSocketDebuggerUrl) {
-          return page.webSocketDebuggerUrl;
-        }
-      }
-    } catch {
-      // Browser still starting
-    }
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error("Timed out waiting for Chromium DevTools endpoint.");
-}
-
 /**
- * Launches local Edge/Chrome with an isolated login profile and intercepts
- * the https://mvp.microsoft.com/#code=... redirect via CDP BEFORE the MVP SPA
- * runs history.replaceState and clears window.location.hash.
+ * Launches local Edge/Chrome with an ephemeral profile and --remote-debugging-pipe
+ * (zero TCP port exposed, zero authorizeUrl/state in process argv), navigates via CDP,
+ * and aborts the final redirect with Fetch.failRequest after capturing #code=...
+ * BEFORE the MVP SPA runs history.replaceState.
  */
 export async function captureAuthCodeViaBrowserCdp(
   pkce: PkceAuthRequest,
@@ -278,118 +236,200 @@ export async function captureAuthCodeViaBrowserCdp(
     );
   }
 
-  const port = await getFreePort();
-  const profileDir = getAuthBrowserProfileDir();
-  fs.mkdirSync(profileDir, { recursive: true });
-
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "mvp-auth-profile-"));
   const child = spawn(
     browserBin,
     [
-      `--remote-debugging-port=${port}`,
+      "--remote-debugging-pipe",
       `--user-data-dir=${profileDir}`,
       "--no-first-run",
       "--no-default-browser-check",
-      pkce.authorizeUrl,
+      "about:blank",
     ],
-    { stdio: "ignore" }
+    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }
   );
 
+  const writePipe = child.stdio[3] as Writable | null;
+  const readPipe = child.stdio[4] as Readable | null;
+  if (!writePipe || !readPipe) {
+    child.kill("SIGTERM");
+    fs.rmSync(profileDir, { recursive: true, force: true });
+    throw new Error("Failed to open Chromium DevTools pipe.");
+  }
+
   const timeoutMs = options?.timeoutMs ?? 180_000;
-  let ws: WebSocket | null = null;
 
   try {
-    const wsUrl = await waitForCdpTarget(port);
-    ws = new WebSocket(wsUrl);
-
     const capturedUrl = await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new Error("Timed out waiting for interactive Microsoft login."));
-      }, timeoutMs);
-
+      let settled = false;
       const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         fn();
       };
 
-      let msgId = 1;
-      const sendCdp = (method: string, params: Record<string, unknown> = {}) => {
-        ws?.send(JSON.stringify({ id: msgId++, method, params }));
+      const timer = setTimeout(() => {
+        finish(() =>
+          reject(new Error("Timed out waiting for interactive Microsoft login."))
+        );
+      }, timeoutMs);
+
+      let nextId = 1;
+      let pageSessionId: string | null = null;
+      const pendingCalls = new Map<number, (result: Record<string, unknown>) => void>();
+
+      const sendCdp = (
+        method: string,
+        params: Record<string, unknown> = {},
+        sessionId?: string,
+        onResult?: (result: Record<string, unknown>) => void
+      ) => {
+        if (settled || writePipe.destroyed) return;
+        const id = nextId++;
+        if (onResult) pendingCalls.set(id, onResult);
+        const payload: Record<string, unknown> = { id, method, params };
+        if (sessionId) payload.sessionId = sessionId;
+        try {
+          writePipe.write(`${JSON.stringify(payload)}\0`);
+        } catch {
+          // ignore pipe errors on teardown
+        }
       };
 
-      const maybeCapture = (url: string | undefined) => {
+      const maybeCapture = (url: string | undefined): boolean => {
         if (
           url &&
           url.startsWith(pkce.redirectUri) &&
           (url.includes("#code=") || url.includes("#error="))
         ) {
           finish(() => resolve(url));
+          return true;
         }
+        return false;
       };
 
-      ws!.addEventListener("open", () => {
-        sendCdp("Network.enable");
-        sendCdp("Page.enable");
-        sendCdp("Fetch.enable", {
-          patterns: [{ urlPattern: `${pkce.redirectUri}*` }],
-        });
-      });
-
-      ws!.addEventListener("message", (event) => {
-        try {
-          const msg = JSON.parse(String(event.data)) as {
-            method?: string;
-            params?: Record<string, unknown>;
-          };
-          if (msg.method === "Fetch.requestPaused") {
-            const req = msg.params?.request as { url?: string } | undefined;
-            maybeCapture(req?.url);
-            const requestId = msg.params?.requestId;
-            if (typeof requestId === "string") {
-              sendCdp("Fetch.continueRequest", { requestId });
-            }
-          } else if (msg.method === "Network.requestWillBeSent") {
-            const req = msg.params?.request as { url?: string } | undefined;
-            const redirectResp = msg.params?.redirectResponse as
-              | { headers?: Record<string, string> }
-              | undefined;
-            maybeCapture(req?.url);
-            maybeCapture(
-              redirectResp?.headers?.location ?? redirectResp?.headers?.Location
-            );
-          } else if (msg.method === "Page.frameNavigated") {
-            const frame = msg.params?.frame as
-              | { url?: string; urlFragment?: string }
-              | undefined;
-            if (frame?.url) {
-              maybeCapture(frame.url + (frame.urlFragment ?? ""));
-            }
+      const attachToPageTarget = () => {
+        sendCdp("Target.getTargets", {}, undefined, (res) => {
+          const infos = (res.targetInfos ?? []) as Array<{
+            targetId?: string;
+            type?: string;
+          }>;
+          const page = infos.find((t) => t.type === "page" && t.targetId);
+          if (!page?.targetId) {
+            if (!settled) setTimeout(attachToPageTarget, 200);
+            return;
           }
-        } catch {
-          // Ignore malformed CDP events
+          sendCdp(
+            "Target.attachToTarget",
+            { targetId: page.targetId, flatten: true },
+            undefined,
+            (attachRes) => {
+              const sid = attachRes.sessionId;
+              if (typeof sid !== "string") {
+                finish(() => reject(new Error("Failed to attach to Chromium page target.")));
+                return;
+              }
+              pageSessionId = sid;
+              sendCdp("Network.enable", {}, sid);
+              sendCdp("Page.enable", {}, sid);
+              sendCdp(
+                "Fetch.enable",
+                { patterns: [{ urlPattern: `${pkce.redirectUri}*` }] },
+                sid,
+                () => {
+                  sendCdp("Page.navigate", { url: pkce.authorizeUrl }, sid);
+                }
+              );
+            }
+          );
+        });
+      };
+
+      let buffer = "";
+      readPipe.on("data", (chunk: Buffer) => {
+        buffer += chunk.toString("utf8");
+        let idx: number;
+        while ((idx = buffer.indexOf("\0")) !== -1) {
+          const raw = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 1);
+          if (!raw) continue;
+          try {
+            const msg = JSON.parse(raw) as {
+              id?: number;
+              result?: Record<string, unknown>;
+              method?: string;
+              params?: Record<string, unknown>;
+              sessionId?: string;
+            };
+            if (typeof msg.id === "number" && pendingCalls.has(msg.id)) {
+              const cb = pendingCalls.get(msg.id)!;
+              pendingCalls.delete(msg.id);
+              cb(msg.result ?? {});
+              continue;
+            }
+            if (msg.method === "Fetch.requestPaused") {
+              const req = msg.params?.request as { url?: string } | undefined;
+              const requestId = msg.params?.requestId;
+              const sid = msg.sessionId ?? pageSessionId ?? undefined;
+              const hit = maybeCapture(req?.url);
+              if (typeof requestId === "string") {
+                if (hit) {
+                  sendCdp(
+                    "Fetch.failRequest",
+                    { requestId, errorReason: "Aborted" },
+                    sid
+                  );
+                } else {
+                  sendCdp("Fetch.continueRequest", { requestId }, sid);
+                }
+              }
+            } else if (msg.method === "Network.requestWillBeSent") {
+              const req = msg.params?.request as { url?: string } | undefined;
+              const redirectResp = msg.params?.redirectResponse as
+                | { headers?: Record<string, string> }
+                | undefined;
+              maybeCapture(req?.url);
+              maybeCapture(
+                redirectResp?.headers?.location ??
+                  redirectResp?.headers?.Location
+              );
+            } else if (msg.method === "Page.frameNavigated") {
+              const frame = msg.params?.frame as
+                | { url?: string; urlFragment?: string }
+                | undefined;
+              if (frame?.url) {
+                maybeCapture(frame.url + (frame.urlFragment ?? ""));
+              }
+            }
+          } catch {
+            // Ignore malformed CDP frames
+          }
         }
       });
 
-      ws!.addEventListener("error", () => {
+      child.once("error", () => {
         finish(() =>
-          reject(new Error("CDP WebSocket error during browser login."))
+          reject(new Error("Failed to launch Chromium browser for login."))
         );
       });
-
       child.once("exit", () => {
         finish(() =>
           reject(new Error("Browser window closed before login completed."))
         );
       });
+
+      attachToPageTarget();
     });
 
     const { code } = parseRedirectFragment(capturedUrl, pkce.state);
     return code;
   } finally {
     try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ id: 999999, method: "Browser.close" }));
+      if (!writePipe.destroyed) {
+        writePipe.write(`${JSON.stringify({ id: 999999, method: "Browser.close" })}\0`);
+        writePipe.end();
       }
-      ws?.close();
     } catch {
       // ignore
     }
@@ -398,34 +438,72 @@ export async function captureAuthCodeViaBrowserCdp(
     } catch {
       // ignore
     }
+    try {
+      fs.rmSync(profileDir, { recursive: true, force: true });
+    } catch {
+      // ignore best-effort cleanup
+    }
   }
+}
+
+export type SpawnOpenerFn = (
+  command: string,
+  args: string[],
+  options: { stdio: "ignore"; detached: boolean; windowsHide?: boolean }
+) => Pick<ChildProcess, "unref" | "on">;
+
+export function buildBrowserOpenCommand(
+  url: string,
+  platform: NodeJS.Platform = process.platform
+): { command: string; args: string[]; windowsHide?: boolean } {
+  if (platform === "win32") {
+    // Single-quote the URL in PowerShell so '&' in OAuth query strings is treated literally.
+    const psSingleQuoted = `'${url.replace(/'/g, "''")}'`;
+    return {
+      command: "powershell.exe",
+      args: [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `Start-Process ${psSingleQuoted}`,
+      ],
+      windowsHide: true,
+    };
+  }
+  const opener = platform === "darwin" ? "open" : "xdg-open";
+  return { command: opener, args: [url] };
 }
 
 export function openUrlInDefaultBrowser(
   url: string,
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  spawnFn: SpawnOpenerFn = spawn
 ): void {
-  if (platform === "win32") {
-    // PowerShell Start-Process safely handles '&' in OAuth query strings (unlike cmd /c start)
-    spawn(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", "Start-Process", url],
-      { stdio: "ignore", detached: true, windowsHide: true }
-    ).unref();
-    return;
+  const { command, args, windowsHide } = buildBrowserOpenCommand(url, platform);
+  try {
+    const child = spawnFn(command, args, {
+      stdio: "ignore",
+      detached: true,
+      ...(windowsHide ? { windowsHide: true } : {}),
+    });
+    // Prevent unhandled 'error' events (e.g. ENOENT when xdg-open is absent)
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    // Best-effort browser launch; caller always prints the URL for manual open.
   }
-  const opener = platform === "darwin" ? "open" : "xdg-open";
-  spawn(opener, [url], { stdio: "ignore", detached: true }).unref();
 }
 
 export async function captureAuthCodeManually(
   pkce: PkceAuthRequest
 ): Promise<string> {
+  process.stderr.write(
+    `\nOpen this URL in your browser to sign in to Microsoft MVP:\n${pkce.authorizeUrl}\n\n`
+  );
   openUrlInDefaultBrowser(pkce.authorizeUrl);
 
   process.stderr.write(
-    "\nBrowser opened for Microsoft MVP sign-in.\n" +
-      `After signing in, copy the full redirect URL starting with ${pkce.redirectUri}/#code=...\n` +
+    `After signing in, copy the full redirect URL starting with ${pkce.redirectUri}/#code=...\n` +
       "(Tip: if the SPA clears the hash too fast, open DevTools Network tab -> copy Location header from the authorize 302.)\n"
   );
 
@@ -442,12 +520,27 @@ export async function captureAuthCodeManually(
   }
 }
 
+async function parseJsonSafe(res: Response): Promise<Record<string, unknown>> {
+  const text = await res.text();
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return { error: `Non-JSON response (HTTP ${res.status})` };
+  }
+}
+
 export class MvpAuthManager {
   private readonly store: SessionStore;
   private readonly baseUrl: string;
   private readonly tenant: string;
   private readonly fetchImpl: typeof fetch;
   private readonly nowFn: () => number;
+  private readonly timeoutMs: number;
+  private refreshInFlight: Promise<StoredSession> | null = null;
 
   constructor(options: {
     store: SessionStore;
@@ -455,12 +548,14 @@ export class MvpAuthManager {
     tenant?: string;
     fetchImpl?: typeof fetch;
     nowFn?: () => number;
+    timeoutMs?: number;
   }) {
     this.store = options.store;
     this.baseUrl = (options.baseUrl ?? MVP_API_BASE).replace(/\/$/, "");
     this.tenant = options.tenant ?? DEFAULT_TENANT;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.nowFn = options.nowFn ?? (() => Date.now());
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   }
 
   async getStatus(): Promise<RedactedAuthStatus> {
@@ -471,7 +566,7 @@ export class MvpAuthManager {
         accessTokenValid: false,
         refreshTokenLikelyExpired: true,
         reauthRequired: true,
-        reason: "No session stored in OS Keychain. Run `mvp auth login`.",
+        reason: "No session stored in OS credential store. Run `mvp auth login`.",
       };
     }
 
@@ -509,6 +604,15 @@ export class MvpAuthManager {
 
   async logout(): Promise<void> {
     await this.store.clear();
+    // Clean up any legacy persistent auth browser profile containing cookies
+    try {
+      const legacyProfile = getAuthBrowserProfileDir();
+      if (fs.existsSync(legacyProfile)) {
+        fs.rmSync(legacyProfile, { recursive: true, force: true });
+      }
+    } catch {
+      // Best-effort cleanup
+    }
   }
 
   async exchangeAuthorizationCode(
@@ -534,9 +638,10 @@ export class MvpAuthManager {
         grant_type: "authorization_code",
         client_info: "1",
       }),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
 
-    const graphBody = (await graphRes.json()) as Record<string, unknown>;
+    const graphBody = await parseJsonSafe(graphRes);
     if (
       !graphRes.ok ||
       typeof graphBody.access_token !== "string" ||
@@ -551,8 +656,9 @@ export class MvpAuthManager {
     // Step 2: Fetch UPN from Microsoft Graph /me
     const meRes = await this.fetchImpl(GRAPH_ME_URL, {
       headers: { Authorization: `Bearer ${graphBody.access_token}` },
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
-    const meBody = (await meRes.json()) as Record<string, unknown>;
+    const meBody = await parseJsonSafe(meRes);
     const upn =
       typeof meBody.userPrincipalName === "string"
         ? meBody.userPrincipalName
@@ -580,8 +686,9 @@ export class MvpAuthManager {
         grant_type: "refresh_token",
         client_info: "1",
       }),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
-    const mvpBody = (await mvpRes.json()) as Record<string, unknown>;
+    const mvpBody = await parseJsonSafe(mvpRes);
     if (!mvpRes.ok || typeof mvpBody.access_token !== "string") {
       throw new AuthRequiredError(
         "REFRESH_FAILED",
@@ -604,9 +711,10 @@ export class MvpAuthManager {
           Authorization: `Bearer ${mvpBody.access_token}`,
           Accept: "application/json",
         },
+        signal: AbortSignal.timeout(this.timeoutMs),
       }
     );
-    const statusBody = (await statusRes.json()) as {
+    const statusBody = (await parseJsonSafe(statusRes)) as {
       userStatusModel?: {
         id?: number;
         userProfileIdentifier?: string;
@@ -641,57 +749,80 @@ export class MvpAuthManager {
   }
 
   async refreshSession(existing?: StoredSession): Promise<StoredSession> {
-    const session = existing ?? (await this.store.load());
-    if (!session) {
-      throw new AuthRequiredError(
-        "NO_SESSION",
-        "No MVP session found. Run `mvp auth login`."
-      );
+    if (this.refreshInFlight) {
+      return this.refreshInFlight;
     }
 
-    const res = await this.fetchImpl(ENTRA_TOKEN_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Origin: MVP_PORTAL_ORIGIN,
-        Referer: MVP_PORTAL_ORIGIN,
-      },
-      body: new URLSearchParams({
-        client_id: MVP_SPA_CLIENT_ID,
-        refresh_token: session.refreshToken,
-        scope: MVP_API_SCOPE,
-        grant_type: "refresh_token",
-        client_info: "1",
-      }),
-    });
+    const run = async (): Promise<StoredSession> => {
+      const session = existing ?? (await this.store.load());
+      if (!session) {
+        throw new AuthRequiredError(
+          "NO_SESSION",
+          "No MVP session found. Run `mvp auth login`."
+        );
+      }
 
-    const body = (await res.json()) as Record<string, unknown>;
-    if (!res.ok || typeof body.access_token !== "string") {
-      const rawDesc = String(body.error_description ?? body.error ?? res.status);
-      const isSpaExpiry = rawDesc.includes("AADSTS700084");
-      throw new AuthRequiredError(
-        isSpaExpiry ? "SPA_REFRESH_EXPIRED" : "REFRESH_FAILED",
-        isSpaExpiry
-          ? "Entra ID SPA refresh token expired (24h limit, AADSTS700084). Run `mvp auth login`."
-          : `Silent token refresh failed (HTTP ${res.status}): ${rawDesc}`
-      );
-    }
+      const res = await this.fetchImpl(ENTRA_TOKEN_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Origin: MVP_PORTAL_ORIGIN,
+          Referer: MVP_PORTAL_ORIGIN,
+        },
+        body: new URLSearchParams({
+          client_id: MVP_SPA_CLIENT_ID,
+          refresh_token: session.refreshToken,
+          scope: MVP_API_SCOPE,
+          grant_type: "refresh_token",
+          client_info: "1",
+        }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
 
-    const now = this.nowFn();
-    const expiresIn =
-      typeof body.expires_in === "number" ? body.expires_in : 3600;
-    const updated: StoredSession = {
-      ...session,
-      mvpAccessToken: body.access_token,
-      mvpAccessTokenExpiresAt: now + expiresIn * 1000,
-      refreshToken:
-        typeof body.refresh_token === "string"
-          ? body.refresh_token
-          : session.refreshToken,
+      const body = await parseJsonSafe(res);
+      if (!res.ok || typeof body.access_token !== "string") {
+        const rawDesc = String(
+          body.error_description ?? body.error ?? res.status
+        );
+        const isSpaExpiry = rawDesc.includes("AADSTS700084");
+        throw new AuthRequiredError(
+          isSpaExpiry ? "SPA_REFRESH_EXPIRED" : "REFRESH_FAILED",
+          isSpaExpiry
+            ? "Entra ID SPA refresh token expired (24h limit, AADSTS700084). Run `mvp auth login`."
+            : `Silent token refresh failed (HTTP ${res.status}): ${rawDesc}`
+        );
+      }
+
+      // Guard against overwriting a newer login/push that arrived while refreshing
+      const latest = await this.store.load();
+      if (latest && latest.refreshTokenIssuedAt > session.refreshTokenIssuedAt) {
+        return latest;
+      }
+
+      const now = this.nowFn();
+      const expiresIn =
+        typeof body.expires_in === "number" ? body.expires_in : 3600;
+      const updated: StoredSession = {
+        ...session,
+        mvpAccessToken: body.access_token,
+        mvpAccessTokenExpiresAt: now + expiresIn * 1000,
+        refreshToken:
+          typeof body.refresh_token === "string"
+            ? body.refresh_token
+            : session.refreshToken,
+      };
+
+      await this.store.save(updated);
+      return updated;
     };
 
-    await this.store.save(updated);
-    return updated;
+    const promise = run().finally(() => {
+      if (this.refreshInFlight === promise) {
+        this.refreshInFlight = null;
+      }
+    });
+    this.refreshInFlight = promise;
+    return promise;
   }
 
   async getValidSession(forceRefresh = false): Promise<StoredSession> {
@@ -699,7 +830,7 @@ export class MvpAuthManager {
     if (!session) {
       throw new AuthRequiredError(
         "NO_SESSION",
-        "No MVP session found in OS Keychain. Run `mvp auth login`."
+        "No MVP session found in OS credential store. Run `mvp auth login`."
       );
     }
 

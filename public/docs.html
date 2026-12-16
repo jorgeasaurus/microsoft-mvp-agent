@@ -484,7 +484,13 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
       }
 
       function buildDraft(typeObj, tech, scenario) {
-        const r = typeObj.rules;
+        const r = typeObj.rules || {
+          dateEndMode: "omitted",
+          urlRequired: false,
+          roleRequired: false,
+          requiredMetrics: [],
+          requiresMicrosoftEvent: false,
+        };
         const otherTech = siteData.technologyAreas.find((t) => t !== tech) || tech;
         const draft = {
           activityTypeName: scenario === "eventOnly" ? "Speaker/Presenter for Event" : typeObj.name,
@@ -519,7 +525,7 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
         }
 
         if (scenario !== "missingFields") {
-          if (r.roleRequired && typeObj.supportedRoles.length > 0) {
+          if ((r.roleRequired || typeObj.supportedRoles.length === 1) && typeObj.supportedRoles.length > 0) {
             draft.role = typeObj.supportedRoles[0];
           }
           for (const m of r.requiredMetrics) {
@@ -531,6 +537,8 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
         }
         return draft;
       }
+
+      const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/;
 
       function validateClientSide(draft, data) {
         const issues = [];
@@ -544,9 +552,18 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
               ? "'" + draft.activityTypeName + "' is event-scoped (isForEvent=true) and cannot be posted to /api/Activities."
               : "Unknown activityTypeName.",
           });
+        } else if (!liveType.rules) {
+          issues.push({
+            field: "activityTypeName",
+            code: "unmapped_activity_type",
+            message: "Activity type '" + liveType.name + "' has no verified SPA validation rules yet.",
+          });
         }
         if (draft.title.length > 100) {
           issues.push({ field: "title", code: "too_big", message: "Title must be <= 100 characters (got " + draft.title.length + ")" });
+        }
+        if (data.technologyAreas && !data.technologyAreas.includes(draft.technologyFocusArea)) {
+          issues.push({ field: "technologyFocusArea", code: "invalid_taxonomy", message: "Unknown technologyFocusArea '" + draft.technologyFocusArea + "'" });
         }
         if ((draft.additionalTechnologyAreas || []).includes(draft.technologyFocusArea)) {
           issues.push({
@@ -555,12 +572,23 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
             message: "additionalTechnologyAreas cannot repeat primary technologyFocusArea '" + draft.technologyFocusArea + "'",
           });
         }
+        if (data.targetAudiences && Array.isArray(draft.targetAudience)) {
+          for (const aud of draft.targetAudience) {
+            if (!data.targetAudiences.includes(aud)) {
+              issues.push({ field: "targetAudience", code: "invalid_taxonomy", message: "Unknown targetAudience '" + aud + "'" });
+            }
+          }
+        }
+        if (!draft.date || !ISO_DATE_RE.test(draft.date)) {
+          issues.push({ field: "date", code: "invalid_date", message: "Invalid ISO 8601 date '" + draft.date + "'" });
+        }
+        if (draft.url && !draft.url.startsWith("https://")) {
+          issues.push({ field: "url", code: "invalid_url", message: "url must start with https:// (got '" + draft.url + "')" });
+        }
         if (liveType && liveType.rules) {
           const r = liveType.rules;
           if (r.urlRequired && !draft.url) {
             issues.push({ field: "url", code: "required", message: "url is required for '" + liveType.name + "' (https://)" });
-          } else if (draft.url && !draft.url.startsWith("https://")) {
-            issues.push({ field: "url", code: "invalid_url", message: "url must start with https:// (got '" + draft.url + "')" });
           }
           if (r.roleRequired && !draft.role) {
             issues.push({
@@ -568,6 +596,22 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
               code: "required",
               message: "role is required for '" + liveType.name + "'. Allowed: " + liveType.supportedRoles.join(", "),
             });
+          } else if (draft.role && !liveType.supportedRoles.includes(draft.role)) {
+            issues.push({
+              field: "role",
+              code: "invalid_role",
+              message: "Invalid role '" + draft.role + "' for '" + liveType.name + "'",
+            });
+          }
+          if ((r.dateEndMode === "required" || (r.dateEndMode === "conditional_isCurrent" && !draft.isCurrent)) && !draft.dateEnd) {
+            issues.push({ field: "dateEnd", code: "required", message: "dateEnd is required for '" + liveType.name + "'" });
+          }
+          if (draft.dateEnd) {
+            if (!ISO_DATE_RE.test(draft.dateEnd)) {
+              issues.push({ field: "dateEnd", code: "invalid_date", message: "Invalid ISO 8601 dateEnd '" + draft.dateEnd + "'" });
+            } else if (draft.date && ISO_DATE_RE.test(draft.date) && draft.dateEnd.slice(0, 10) < draft.date.slice(0, 10)) {
+              issues.push({ field: "dateEnd", code: "date_order", message: "dateEnd cannot be earlier than date" });
+            }
           }
           for (const m of r.requiredMetrics) {
             if (draft[m] === undefined) {
@@ -576,6 +620,8 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
           }
           if (r.requiresMicrosoftEvent && !draft.microsoftEvent) {
             issues.push({ field: "microsoftEvent", code: "required", message: "microsoftEvent is required for '" + liveType.name + "'" });
+          } else if (draft.microsoftEvent && data.microsoftEvents && !data.microsoftEvents.includes(draft.microsoftEvent)) {
+            issues.push({ field: "microsoftEvent", code: "invalid_taxonomy", message: "Unknown microsoftEvent '" + draft.microsoftEvent + "'" });
           }
         }
 
@@ -586,7 +632,7 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
         const omitDateEnd = liveType.rules.dateEndMode === "omitted";
         const activity = {
           id: 0,
-          userProfileId: 498492,
+          userProfileId: 123456,
           tenant: "MVP",
           activityTypeName: draft.activityTypeName,
           typeName: draft.activityTypeName,
@@ -599,7 +645,7 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
           technologyFocusArea: draft.technologyFocusArea,
           additionalTechnologyAreas: draft.additionalTechnologyAreas || [],
           targetAudience: draft.targetAudience,
-          role: draft.role || "",
+          role: draft.role || (liveType.supportedRoles.length === 1 ? liveType.supportedRoles[0] : ""),
           quantity: 1,
           numberOfViews: draft.numberOfViews || 0,
           liveStreamViews: draft.liveStreamViews || 0,
@@ -626,12 +672,14 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
         const tech = techSelect.value || siteData.technologyAreas[0];
         const r = typeObj.rules;
 
-        rulesEl.innerHTML = [
-          '<span class="chip">dateEnd: ' + escapeHtml(r.dateEndMode) + "</span>",
-          '<span class="chip">url: ' + (r.urlRequired ? "required (https://)" : "optional") + "</span>",
-          '<span class="chip">roles: ' + escapeHtml(typeObj.supportedRoles.length ? typeObj.supportedRoles.join(", ") : "none") + "</span>",
-          '<span class="chip">metrics: ' + escapeHtml(r.requiredMetrics.length ? r.requiredMetrics.join(", ") : "none") + "</span>",
-        ].join("");
+        rulesEl.innerHTML = r
+          ? [
+              '<span class="chip">dateEnd: ' + escapeHtml(r.dateEndMode) + "</span>",
+              '<span class="chip">url: ' + (r.urlRequired ? "required (https://)" : "optional") + "</span>",
+              '<span class="chip">roles: ' + escapeHtml(typeObj.supportedRoles.length ? typeObj.supportedRoles.join(", ") : "none") + "</span>",
+              '<span class="chip">metrics: ' + escapeHtml(r.requiredMetrics.length ? r.requiredMetrics.join(", ") : "none") + "</span>",
+            ].join("")
+          : '<span class="chip">unmapped activity type (fail-closed)</span>';
 
         const draft = buildDraft(typeObj, tech, activeScenario);
         const result = validateClientSide(draft, siteData);

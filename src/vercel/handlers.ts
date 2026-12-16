@@ -10,16 +10,27 @@ import type { SessionStore, StoredSession } from "../core/keychain.js";
 import { MetadataCache } from "../core/metadata.js";
 import { redactObject, safeErrorMessage } from "../core/redact.js";
 import {
+  RemoteConfigError,
   createRemoteStoreFromEnv,
   type PkceStateStore,
 } from "../core/remote-store.js";
 import { createMvpMcpServer } from "../mcp/server.js";
+
+const MIN_API_KEY_BYTES = 32;
+const PUBLIC_METADATA_TTL_MS = 10 * 60 * 1000;
+
+let sharedPublicMetadataCache: MetadataCache | null = null;
+
+export function resetPublicMetadataCache(): void {
+  sharedPublicMetadataCache = null;
+}
 
 export interface VercelHandlerDeps {
   store: SessionStore;
   pkceStore?: PkceStateStore;
   apiKey: string;
   allowDelete?: boolean;
+  confirmationSecret?: string | Buffer;
   fetchImpl?: typeof fetch;
 }
 
@@ -35,12 +46,17 @@ const StoredSessionSchema = z.object({
   refreshTokenMaxExpiresAt: z.number().positive(),
 });
 
-function jsonResponse(payload: unknown, status = 200): Response {
+function jsonResponse(
+  payload: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
   return new Response(JSON.stringify(redactObject(payload), null, 2), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
+      ...extraHeaders,
     },
   });
 }
@@ -49,7 +65,9 @@ export function verifyBearerApiKey(
   request: Request,
   expectedApiKey: string
 ): boolean {
-  if (!expectedApiKey) return false;
+  if (!expectedApiKey || Buffer.byteLength(expectedApiKey, "utf8") < MIN_API_KEY_BYTES) {
+    return false;
+  }
   const authHeader = request.headers.get("authorization") ?? "";
   if (!authHeader.startsWith("Bearer ")) return false;
   const supplied = authHeader.slice("Bearer ".length).trim();
@@ -62,16 +80,28 @@ export function verifyBearerApiKey(
 export function createDepsFromEnv(
   env: NodeJS.ProcessEnv = process.env
 ): VercelHandlerDeps {
-  const apiKey = env.MCP_API_KEY ?? "";
+  const apiKey = (env.MCP_API_KEY ?? "").trim();
   if (!apiKey) {
-    throw new Error("Missing MCP_API_KEY environment variable.");
+    throw new RemoteConfigError("Remote MCP authentication key is not configured.");
+  }
+  if (Buffer.byteLength(apiKey, "utf8") < MIN_API_KEY_BYTES) {
+    throw new RemoteConfigError(
+      `Remote MCP authentication key must be at least ${MIN_API_KEY_BYTES} bytes.`
+    );
   }
   const store = createRemoteStoreFromEnv(env);
+  const confirmSecret = env.SESSION_ENCRYPTION_KEY
+    ? crypto
+        .createHash("sha256")
+        .update(`mvp-confirm-v1:${env.SESSION_ENCRYPTION_KEY.trim()}`)
+        .digest()
+    : undefined;
   return {
     store,
     pkceStore: store,
     apiKey,
     allowDelete: env.ALLOW_REMOTE_DELETE === "true",
+    confirmationSecret: confirmSecret,
   };
 }
 
@@ -79,6 +109,17 @@ export async function handleMcpRequest(
   request: Request,
   deps: VercelHandlerDeps
 ): Promise<Response> {
+  if (request.method !== "POST") {
+    return jsonResponse(
+      {
+        error: "METHOD_NOT_ALLOWED",
+        message: "Stateless MCP endpoint accepts POST only.",
+      },
+      405,
+      { Allow: "POST" }
+    );
+  }
+
   if (!verifyBearerApiKey(request, deps.apiKey)) {
     return jsonResponse(
       { error: "UNAUTHORIZED", message: "Valid Bearer MCP_API_KEY required." },
@@ -90,6 +131,7 @@ export async function handleMcpRequest(
     store: deps.store,
     fetchImpl: deps.fetchImpl,
     allowDelete: deps.allowDelete ?? false,
+    confirmationSecret: deps.confirmationSecret,
   });
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
@@ -114,14 +156,21 @@ export async function handleAuthPushRequest(
   request: Request,
   deps: VercelHandlerDeps
 ): Promise<Response> {
-  if (request.method !== "POST") {
-    return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405);
+  if (request.method !== "POST" && request.method !== "DELETE") {
+    return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405, {
+      Allow: "POST, DELETE",
+    });
   }
   if (!verifyBearerApiKey(request, deps.apiKey)) {
     return jsonResponse(
       { error: "UNAUTHORIZED", message: "Valid Bearer MCP_API_KEY required." },
       401
     );
+  }
+
+  if (request.method === "DELETE") {
+    await deps.store.clear();
+    return jsonResponse({ cleared: true });
   }
 
   let body: unknown;
@@ -181,7 +230,7 @@ const LOGIN_PAGE_HTML = `<!doctype html>
 </head>
 <body>
   <h1>Microsoft MVP MCP — Remote Sign-In</h1>
-  <p class="muted">Fallback login when away from your laptop. Entra SPA refresh tokens last 24 hours. From your Mac, prefer <code>mvp auth login --push</code>.</p>
+  <p class="muted">Fallback login when away from your computer. Entra SPA refresh tokens last 24 hours. From your machine, prefer <code>mvp auth login --push</code>.</p>
 
   <div class="step">
     <label for="apiKey">1. MCP API Key (never sent in URL)</label>
@@ -258,18 +307,21 @@ const LOGIN_PAGE_HTML = `<!doctype html>
 </html>`;
 
 export function handleConfigError(err: unknown): Response {
+  if (err instanceof RemoteConfigError) {
+    return jsonResponse(
+      {
+        error: "SERVICE_NOT_CONFIGURED",
+        message: "Remote MCP server environment is not fully configured.",
+      },
+      503
+    );
+  }
   return jsonResponse(
     {
-      error: "SERVICE_NOT_CONFIGURED",
+      error: "REMOTE_SERVICE_ERROR",
       message: safeErrorMessage(err),
-      requiredEnvVars: [
-        "MCP_API_KEY",
-        "SESSION_ENCRYPTION_KEY",
-        "UPSTASH_REDIS_REST_URL",
-        "UPSTASH_REDIS_REST_TOKEN",
-      ],
     },
-    503
+    502
   );
 }
 
@@ -280,6 +332,10 @@ export function handleAuthLoginGet(): Response {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Frame-Options": "DENY",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy":
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     },
   });
 }
@@ -293,7 +349,9 @@ export async function handleAuthLoginRequest(
   }
 
   if (request.method !== "POST") {
-    return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405);
+    return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405, {
+      Allow: "GET, POST",
+    });
   }
 
   if (!verifyBearerApiKey(request, deps.apiKey)) {
@@ -355,19 +413,30 @@ export async function handleAuthLoginRequest(
       );
     }
 
+    // Validate the redirect fragment BEFORE consuming the single-use PKCE state
+    let code: string;
+    try {
+      ({ code } = parseRedirectFragment(redirectUrl, state));
+    } catch (err) {
+      return jsonResponse(
+        { error: "INVALID_REDIRECT_URL", message: safeErrorMessage(err) },
+        400
+      );
+    }
+
     const pending = await deps.pkceStore.consumePending(state);
     if (!pending) {
       return jsonResponse(
         {
           error: "STATE_EXPIRED_OR_INVALID",
-          message: "PKCE state not found or expired (5-minute limit). Start login again.",
+          message:
+            "PKCE state not found or expired (5-minute limit). Start login again.",
         },
         400
       );
     }
 
     try {
-      const { code } = parseRedirectFragment(redirectUrl, state);
       const auth = new MvpAuthManager({
         store: deps.store,
         fetchImpl: deps.fetchImpl,
@@ -391,21 +460,48 @@ export async function handleAuthLoginRequest(
   }
 
   return jsonResponse(
-    { error: "INVALID_ACTION", message: "Expected action 'start' or 'complete'." },
+    {
+      error: "INVALID_ACTION",
+      message: "Expected action 'start' or 'complete'.",
+    },
     400
   );
 }
 
 export async function handleMetadataRequest(
   request: Request,
-  options?: { fetchImpl?: typeof fetch }
+  options?: { fetchImpl?: typeof fetch; ttlMs?: number }
 ): Promise<Response> {
   if (request.method !== "GET") {
-    return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405);
+    return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405, { Allow: "GET" });
+  }
+  const url = new URL(request.url);
+  if (url.search && url.search.length > 0) {
+    return jsonResponse(
+      {
+        error: "UNEXPECTED_QUERY_PARAMS",
+        message: "Query parameters are not accepted on /api/metadata.",
+      },
+      400
+    );
   }
   try {
-    const cache = new MetadataCache({ fetchImpl: options?.fetchImpl });
-    const meta = await cache.get(true);
+    let cache: MetadataCache;
+    if (options?.fetchImpl) {
+      cache = new MetadataCache({
+        fetchImpl: options.fetchImpl,
+        ttlMs: options.ttlMs ?? PUBLIC_METADATA_TTL_MS,
+      });
+    } else {
+      if (!sharedPublicMetadataCache) {
+        sharedPublicMetadataCache = new MetadataCache({
+          ttlMs: options?.ttlMs ?? PUBLIC_METADATA_TTL_MS,
+        });
+      }
+      cache = sharedPublicMetadataCache;
+    }
+
+    const meta = await cache.get(false);
     return new Response(JSON.stringify(redactObject(meta)), {
       status: 200,
       headers: {
