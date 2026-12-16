@@ -103,7 +103,7 @@
               <h1>Point your agent at /llms.txt &amp; /SKILL.md.</h1>
               <p class="hero-lead">
                 Read <a href="/llms.txt"><code>/llms.txt</code></a> and <a href="/SKILL.md"><code>/SKILL.md</code></a> directly instead of scraping HTML.
-                Use local <code>mvp</code> CLI or connect over Streamable HTTP at <code><span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/mcp</code>.
+                Use local <code>mvp</code> CLI or connect over Streamable HTTP at <code><span data-origin-url>https://mvp.jorgeasaur.us</span>/mcp</code>.
               </p>
               <div class="hero-actions">
                 <a class="btn btn-primary" href="/llms.txt">Open /llms.txt</a>
@@ -131,8 +131,8 @@
 <div><span class="t-ok">OK</span> Saved &amp; verified via GET read-back</div>
               </div>
               <div class="terminal-body only-agent">
-<div><span class="t-cmd">GET <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/llms.txt</span></div>
-<div><span class="t-cmd">GET <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/SKILL.md</span></div>
+<div><span class="t-cmd">GET <span data-origin-url>https://mvp.jorgeasaur.us</span>/llms.txt</span></div>
+<div><span class="t-cmd">GET <span data-origin-url>https://mvp.jorgeasaur.us</span>/SKILL.md</span></div>
 <br />
 <div><span class="t-ok">1.</span> mvp_auth_status (never ask for tokens)</div>
 <div><span class="t-ok">2.</span> mvp_get_metadata (13 live types)</div>
@@ -158,8 +158,8 @@
           <h3>Copy-Paste Agent Setup Prompt</h3>
           <div class="code-wrap">
             <div class="code-head"><span>prompt</span><button class="copy-btn" type="button">Copy</button></div>
-<pre>Read <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/llms.txt and <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/SKILL.md.
-Use the local `mvp` CLI if installed, or connect to <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/mcp
+<pre>Read <span data-origin-url>https://mvp.jorgeasaur.us</span>/llms.txt and <span data-origin-url>https://mvp.jorgeasaur.us</span>/SKILL.md.
+Use the local `mvp` CLI if installed, or connect to <span data-origin-url>https://mvp.jorgeasaur.us</span>/mcp
 (Authorization: Bearer $MCP_API_KEY). Always check auth status, load live metadata,
 run dry-run `plan` / deduplication, and wait for my approval before any `--confirm` / `confirm: true` write.</pre>
           </div>
@@ -239,7 +239,7 @@ codex mcp add microsoft-mvp -- node "$PWD\dist\mcp\server.js"</pre>
               <h3>Paste Into Any Agent</h3>
               <div class="code-wrap">
                 <div class="code-head"><span>prompt</span><button class="copy-btn" type="button">Copy</button></div>
-<pre>Read <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/llms.txt and <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/SKILL.md.
+<pre>Read <span data-origin-url>https://mvp.jorgeasaur.us</span>/llms.txt and <span data-origin-url>https://mvp.jorgeasaur.us</span>/SKILL.md.
 Audit my recent public contributions against my existing MVP profile,
 prepare a validated dry-run plan, and wait for my approval before saving.</pre>
               </div>
@@ -248,11 +248,11 @@ prepare a validated dry-run plan, and wait for my approval before saving.</pre>
               <h3>Remote Streamable HTTP MCP</h3>
               <div class="code-wrap">
                 <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
-<pre>claude mcp add --transport http microsoft-mvp <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/mcp \
+<pre>claude mcp add --transport http microsoft-mvp <span data-origin-url>https://mvp.jorgeasaur.us</span>/mcp \
   --header "Authorization: Bearer &lt;YOUR_MCP_API_KEY&gt;"
 
 # Refresh remote 24h session from laptop
-MVP_REMOTE_URL="<span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>" \
+MVP_REMOTE_URL="<span data-origin-url>https://mvp.jorgeasaur.us</span>" \
 MVP_REMOTE_API_KEY="&lt;YOUR_MCP_API_KEY&gt;" \
 mvp auth login --push</pre>
               </div>

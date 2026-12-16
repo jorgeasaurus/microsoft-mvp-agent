@@ -2,7 +2,7 @@
   "name": "microsoft-mvp-agent",
   "version": "0.1.0",
   "description": "Type-safe CLI, MCP server, and Agent Skill for the Microsoft MVP portal (https://mvp.microsoft.com/)",
-  "homepage": "https://microsoft-mvp-agent.vercel.app",
+  "homepage": "https://mvp.jorgeasaur.us",
   "repository": {
     "type": "git",
     "url": "https://github.com/jorgeasaurus/microsoft-mvp-agent.git"

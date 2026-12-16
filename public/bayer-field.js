@@ -400,7 +400,7 @@
   const origin =
     window.location.origin && window.location.origin.startsWith("http")
       ? window.location.origin
-      : "https://microsoft-mvp-agent.vercel.app";
+      : "https://mvp.jorgeasaur.us";
   document.querySelectorAll("[data-origin-url]").forEach((el) => {
     el.textContent = origin;
   });
