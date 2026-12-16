@@ -1,0 +1,44 @@
+{
+  "name": "microsoft-mvp-agent",
+  "version": "0.1.0",
+  "description": "Type-safe CLI, MCP server, and Agent Skill for the Microsoft MVP portal (https://mvp.microsoft.com/)",
+  "homepage": "https://microsoft-mvp-agent.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jorgeasaurus/microsoft-mvp-agent.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jorgeasaurus/microsoft-mvp-agent/issues"
+  },
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "mvp": "./dist/cli/index.js",
+    "mvp-mcp": "./dist/mcp/server.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/build-site-data.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/contract.test.ts test/security.test.ts test/protocol.test.ts test/vercel.test.ts test/platform.test.ts",
+    "test:unit": "node --test test/contract.test.ts test/security.test.ts test/protocol.test.ts test/vercel.test.ts test/platform.test.ts",
+    "inspect:mcp": "npx -y @modelcontextprotocol/inspector --cli node dist/mcp/server.js --method tools/list"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}

@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en" data-mode="human">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>microsoft-mvp-agent — Get Started</title>
+  <meta
+    name="description"
+    content="Type-safe CLI, MCP server, and Agent Skill for https://mvp.microsoft.com/ — quick setup for macOS, Windows, Linux, and Vercel."
+  />
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM and Agent Setup Index" />
+  <link rel="alternate" type="text/markdown" href="/SKILL.md" title="Microsoft MVP Agent Skill" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=optional"
+  />
+  <link rel="stylesheet" href="/shared.css" />
+</head>
+<body>
+  <div id="listing-field" class="listing-field" aria-hidden="true">
+    <canvas id="bg-canvas"></canvas>
+  </div>
+
+  <div class="page-shell">
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="topbar-wrap">
+      <div class="topbar">
+        <a class="brand" href="/">
+          <span class="brand-mark">MVP</span>
+          <span>microsoft-mvp-agent</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="/" aria-current="page">Get Started</a>
+          <a href="/docs">Technical Docs</a>
+          <a href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.5 1.4-4.5-2.5-6-3m12 5v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
+            GitHub
+          </a>
+        </nav>
+
+        <div class="topbar-controls">
+          <div class="mode-switch" role="group" aria-label="Audience mode">
+            <button class="mode-btn" type="button" data-set-mode="human" aria-pressed="true">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.6-3.6 4.4-5.4 8-5.4s6.4 1.8 8 5.4"/></svg>
+              Human
+            </button>
+            <button class="mode-btn" type="button" data-set-mode="agent" aria-pressed="false">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/></svg>
+              Agent
+            </button>
+          </div>
+
+          <button
+            id="field-toggle"
+            class="icon-btn"
+            type="button"
+            aria-label="Pause background animation"
+            title="Pause background animation"
+          >
+            <svg id="field-toggle-icon" class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>
+            </svg>
+          </button>
+
+          <a class="icon-btn" href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer" aria-label="GitHub Repository" title="GitHub Repository">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.5 1.4-4.5-2.5-6-3m12 5v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main-content" class="container" tabindex="-1">
+      <!-- HERO -->
+      <section class="hero" aria-label="Overview">
+        <div class="hero-grid">
+          <div>
+            <div class="hero-scrim">
+              <span class="only-human">CLI · MCP Server · Agent Skill</span>
+              <span class="only-agent">Agent Mode · /llms.txt · /SKILL.md</span>
+            </div>
+
+            <div class="only-human">
+              <h1>Automate your Microsoft MVP activities safely.</h1>
+              <p class="hero-lead">
+                A type-safe CLI, MCP server, and Agent Skill for <code>mvp.microsoft.com</code>.
+                Zero-paste login, live taxonomy validation, duplicate checks, and dry-run previews before anything hits your live profile.
+              </p>
+              <div class="hero-actions">
+                <a class="btn btn-primary" href="#get-started">Get Started</a>
+                <a class="btn btn-secondary" href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.5 1.4-4.5-2.5-6-3m12 5v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
+                  GitHub
+                </a>
+                <a class="btn btn-secondary" href="/docs">Technical Docs &amp; Playground</a>
+              </div>
+            </div>
+
+            <div class="only-agent">
+              <h1>Point your agent at /llms.txt &amp; /SKILL.md.</h1>
+              <p class="hero-lead">
+                Read <a href="/llms.txt"><code>/llms.txt</code></a> and <a href="/SKILL.md"><code>/SKILL.md</code></a> directly instead of scraping HTML.
+                Use local <code>mvp</code> CLI or connect over Streamable HTTP at <code><span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/mcp</code>.
+              </p>
+              <div class="hero-actions">
+                <a class="btn btn-primary" href="/llms.txt">Open /llms.txt</a>
+                <a class="btn btn-secondary" href="/SKILL.md">Open /SKILL.md</a>
+                <a class="btn btn-secondary" href="/docs">Technical Reference</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="terminal-sheet" aria-label="Quick workflow preview">
+            <div class="terminal-well">
+              <div class="terminal-bar">
+                <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+                <span class="only-human">quickstart</span>
+                <span class="only-agent">agent workflow</span>
+              </div>
+              <div class="terminal-body only-human">
+<div><span class="t-cmd">$ mvp auth login</span></div>
+<div><span class="t-ok">OK</span> Stored in OS keychain / DPAPI</div>
+<br />
+<div><span class="t-cmd">$ mvp plan --file drafts.json</span></div>
+<div><span class="t-ok">OK</span> Validated · duplicates checked</div>
+<br />
+<div><span class="t-cmd">$ mvp create --file blog.json --confirm</span></div>
+<div><span class="t-ok">OK</span> Saved &amp; verified via GET read-back</div>
+              </div>
+              <div class="terminal-body only-agent">
+<div><span class="t-cmd">GET <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/llms.txt</span></div>
+<div><span class="t-cmd">GET <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/SKILL.md</span></div>
+<br />
+<div><span class="t-ok">1.</span> mvp_auth_status (never ask for tokens)</div>
+<div><span class="t-ok">2.</span> mvp_get_metadata (13 live types)</div>
+<div><span class="t-ok">3.</span> mvp_plan_activities (dry-run dedup)</div>
+<div><span class="t-ok">4.</span> HARD STOP before confirm: true</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- GET STARTED (THE ONLY MAIN SHEET ON THE LANDING PAGE) -->
+      <section id="get-started" class="sheet" aria-labelledby="gs-heading">
+        <div class="section-head">
+          <div class="kicker">Get Started</div>
+          <h2 id="gs-heading">Install, sign in, and connect your agent</h2>
+          <p class="section-desc">
+            Requires Node 22+. Works locally on macOS, Windows, and Linux, or remotely over Streamable HTTP on Vercel.
+          </p>
+        </div>
+
+        <div class="sub-block agent-featured only-agent">
+          <h3>Copy-Paste Agent Setup Prompt</h3>
+          <div class="code-wrap">
+            <div class="code-head"><span>prompt</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>Read <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/llms.txt and <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/SKILL.md.
+Use the local `mvp` CLI if installed, or connect to <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/mcp
+(Authorization: Bearer $MCP_API_KEY). Always check auth status, load live metadata,
+run dry-run `plan` / deduplication, and wait for my approval before any `--confirm` / `confirm: true` write.</pre>
+          </div>
+        </div>
+
+        <div class="tablist" role="tablist" data-tabs="setup">
+          <button class="tab-btn" role="tab" aria-selected="true" data-target="tab-mac">macOS / Linux</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-target="tab-win">Windows (PowerShell)</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-target="tab-agent">Agent Prompt &amp; Remote MCP</button>
+        </div>
+
+        <div class="tab-panel active" id="tab-mac">
+          <div class="grid-2">
+            <div class="sub-block">
+              <h3>1. Clone, Build &amp; Sign In</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>git clone https://github.com/jorgeasaurus/microsoft-mvp-agent.git
+cd microsoft-mvp-agent
+npm install &amp;&amp; npm run build &amp;&amp; npm link
+
+# Opens Edge/Chrome and captures redirect automatically
+mvp auth login</pre>
+              </div>
+            </div>
+            <div class="sub-block">
+              <h3>2. Wire Skill &amp; Local MCP</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># Skill (Claude Code, Codex, Antigravity)
+ln -sfn "$PWD/skills/microsoft-mvp" ~/.agents/skills/microsoft-mvp
+ln -sfn "$PWD/skills/microsoft-mvp" ~/.claude/skills/microsoft-mvp
+ln -sfn "$PWD/skills/microsoft-mvp" ~/.codex/skills/microsoft-mvp
+
+# Stdio MCP
+claude mcp add -s user microsoft-mvp -- node "$PWD/dist/mcp/server.js"
+codex mcp add microsoft-mvp -- node "$PWD/dist/mcp/server.js"</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="tab-win">
+          <div class="grid-2">
+            <div class="sub-block">
+              <h3>1. Clone, Build &amp; Sign In (DPAPI)</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>powershell</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>git clone https://github.com/jorgeasaurus/microsoft-mvp-agent.git
+cd microsoft-mvp-agent
+npm install; npm run build; npm link
+
+# Zero-paste Edge/Chrome CDP login -> Windows DPAPI
+mvp auth login</pre>
+              </div>
+            </div>
+            <div class="sub-block">
+              <h3>2. Wire Skill &amp; Local MCP</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>powershell</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># Skill junctions (no admin required)
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.agents\skills\microsoft-mvp" -Target "$PWD\skills\microsoft-mvp"
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.claude\skills\microsoft-mvp" -Target "$PWD\skills\microsoft-mvp"
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.codex\skills\microsoft-mvp" -Target "$PWD\skills\microsoft-mvp"
+
+# Stdio MCP
+claude mcp add -s user microsoft-mvp -- node "$PWD\dist\mcp\server.js"
+codex mcp add microsoft-mvp -- node "$PWD\dist\mcp\server.js"</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="tab-agent">
+          <div class="grid-2">
+            <div class="sub-block">
+              <h3>Paste Into Any Agent</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>prompt</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>Read <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/llms.txt and <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/SKILL.md.
+Audit my recent public contributions against my existing MVP profile,
+prepare a validated dry-run plan, and wait for my approval before saving.</pre>
+              </div>
+            </div>
+            <div class="sub-block">
+              <h3>Remote Streamable HTTP MCP</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>claude mcp add --transport http microsoft-mvp <span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/mcp \
+  --header "Authorization: Bearer &lt;YOUR_MCP_API_KEY&gt;"
+
+# Refresh remote 24h session from laptop
+MVP_REMOTE_URL="<span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>" \
+MVP_REMOTE_API_KEY="&lt;YOUR_MCP_API_KEY&gt;" \
+mvp auth login --push</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMPACT STUB LINKS -->
+      <section class="sheet" aria-label="Technical documentation and links">
+        <div class="grid-3">
+          <a class="sub-block link-card" href="/docs">
+            <div>
+              <h3>Technical Docs &amp; Playground</h3>
+              <p>Interactive 13-type SPA validator, live Microsoft metadata sync, architecture, examples, MCP tools, and exit codes.</p>
+            </div>
+            <span class="link-card-cta">Open /docs →</span>
+          </a>
+
+          <a class="sub-block link-card" href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">
+            <div>
+              <h3>Source Code on GitHub</h3>
+              <p>TypeScript core, CLI, MCP server, Vercel routes, Skill, and automated contract + Chromium verification suite.</p>
+            </div>
+            <span class="link-card-cta">jorgeasaurus/microsoft-mvp-agent →</span>
+          </a>
+
+          <a class="sub-block link-card" href="/login">
+            <div>
+              <h3>Remote Web Login</h3>
+              <p>Protected browser fallback to refresh your 24-hour Entra SPA session on Vercel when away from your laptop.</p>
+            </div>
+            <span class="link-card-cta">Open /login →</span>
+          </a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="container">
+      <div class="footer-bar">
+        <div><strong>microsoft-mvp-agent</strong> · Unofficial community tool for <code>mvp.microsoft.com</code></div>
+        <div class="footer-links">
+          <a href="/docs">Technical Docs</a>
+          <a href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="/llms.txt">llms.txt</a>
+          <a href="/SKILL.md">SKILL.md</a>
+          <a href="/login">Login</a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/bayer-field.js"></script>
+</body>
+</html>

@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="en" data-mode="human">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Technical Docs &amp; Playground — microsoft-mvp-agent</title>
+  <meta
+    name="description"
+    content="Technical reference, architecture, interactive 13-type SPA validator playground, MCP tool manifest, CLI exit codes, and real examples for microsoft-mvp-agent."
+  />
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM and Agent Setup Index" />
+  <link rel="alternate" type="text/markdown" href="/SKILL.md" title="Microsoft MVP Agent Skill" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=optional"
+  />
+  <link rel="stylesheet" href="/shared.css" />
+</head>
+<body>
+  <div id="listing-field" class="listing-field" aria-hidden="true">
+    <canvas id="bg-canvas"></canvas>
+  </div>
+
+  <div class="page-shell">
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="topbar-wrap">
+      <div class="topbar">
+        <a class="brand" href="/">
+          <span class="brand-mark">MVP</span>
+          <span>microsoft-mvp-agent</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="/">Get Started</a>
+          <a href="/docs" aria-current="page">Technical Docs</a>
+          <a href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.5 1.4-4.5-2.5-6-3m12 5v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
+            GitHub
+          </a>
+        </nav>
+
+        <div class="topbar-controls">
+          <div class="mode-switch" role="group" aria-label="Audience mode">
+            <button class="mode-btn" type="button" data-set-mode="human" aria-pressed="true">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.6-3.6 4.4-5.4 8-5.4s6.4 1.8 8 5.4"/></svg>
+              Human
+            </button>
+            <button class="mode-btn" type="button" data-set-mode="agent" aria-pressed="false">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/></svg>
+              Agent
+            </button>
+          </div>
+
+          <button
+            id="field-toggle"
+            class="icon-btn"
+            type="button"
+            aria-label="Pause background animation"
+            title="Pause background animation"
+          >
+            <svg id="field-toggle-icon" class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>
+            </svg>
+          </button>
+
+          <a class="icon-btn" href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer" aria-label="GitHub Repository" title="GitHub Repository">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.5 1.4-4.5-2.5-6-3m12 5v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main-content" class="container" tabindex="-1">
+      <section class="hero" aria-label="Technical reference header">
+        <div class="hero-scrim">Technical Reference &amp; Interactive Playground</div>
+        <h1>Architecture, contracts &amp; live validator.</h1>
+        <p class="hero-lead">
+          Deep reference generated directly from <code>src/</code>. Looking for quick setup? Return to <a href="/">Get Started</a> or browse the <a href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">GitHub repository</a>.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#playground">13-Type Playground</a>
+          <a class="btn btn-secondary" href="#examples">Working Examples</a>
+          <a class="btn btn-secondary" href="#contracts">MCP Tools &amp; Exit Codes</a>
+          <a class="btn btn-secondary" href="/">← Get Started</a>
+        </div>
+      </section>
+
+      <!-- ARCHITECTURE -->
+      <section class="sheet" aria-labelledby="arch-heading">
+        <div class="section-head">
+          <div class="kicker">Architecture</div>
+          <h2 id="arch-heading">One shared core, four safety boundaries</h2>
+          <p class="section-desc">
+            Local CLI (<code>mvp</code>), stdio MCP (<code>mvp-mcp</code>), and Vercel Streamable HTTP (<code>/mcp</code>) all call the exact same TypeScript validation and API client.
+          </p>
+        </div>
+        <div class="grid-4">
+          <div class="sub-block">
+            <span class="step-index">01 · AUTH</span>
+            <h3>OS Store / Redis</h3>
+            <p>Zero-paste Edge/Chrome CDP capture stores tokens in macOS Keychain, Windows DPAPI, Linux Secret Service, or AES-256-GCM Upstash Redis (≤24h TTL) with silent 401 refresh.</p>
+          </div>
+          <div class="sub-block">
+            <span class="step-index">02 · SCHEMA</span>
+            <h3>Live Enums + SPA Rules</h3>
+            <p>Combines live <code>SiteContent/Activity/Common/Data</code> enums with exact per-type SPA field rules extracted from <code>mvp.microsoft.com</code>.</p>
+          </div>
+          <div class="sub-block">
+            <span class="step-index">03 · GUARD</span>
+            <h3>Dedup &amp; Dry-Run Gate</h3>
+            <p>All mutations default to <code>confirm: false</code>. Checks URL/title/date duplicates, computes diffs, and blocks <code>editable=false</code> records.</p>
+          </div>
+          <div class="sub-block">
+            <span class="step-index">04 · VERIFY</span>
+            <h3>Read-After-Write</h3>
+            <p>Every confirmed <code>POST</code>/<code>PUT</code> runs <code>GET /api/Activities/{id}</code> to detect dropped fields or undocumented API schema drift.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- INTERACTIVE 13-TYPE PLAYGROUND -->
+      <section id="playground" class="sheet" aria-labelledby="playground-heading">
+        <div class="section-head">
+          <div class="kicker">Interactive Demo</div>
+          <h2 id="playground-heading">13-type SPA validator &amp; dry-run serializer</h2>
+          <p class="section-desc">
+            Hydrated from build-synced <code>/site-data.json</code> derived directly from <code>src/core/constants.ts</code>. Pick any Microsoft MVP activity type, toggle common mistakes, and inspect structured validation issues alongside the exact <code>POST /api/Activities</code> payload.
+          </p>
+        </div>
+
+        <div class="playground-bar">
+          <div class="field-group">
+            <label for="pg-type">Activity Type (13 non-event MVP types)</label>
+            <select id="pg-type"></select>
+          </div>
+          <div class="field-group">
+            <label for="pg-tech">Technology Focus Area (94 live areas)</label>
+            <select id="pg-tech"></select>
+          </div>
+          <button id="pg-sync-btn" class="btn btn-secondary" type="button">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <span>Sync live from Microsoft</span>
+          </button>
+        </div>
+
+        <div class="scenario-row" role="group" aria-label="Validation test scenarios">
+          <button class="pill-toggle" type="button" data-scenario="valid" aria-pressed="true">Valid Draft</button>
+          <button class="pill-toggle" type="button" data-scenario="httpUrl" aria-pressed="false">Insecure http:// URL</button>
+          <button class="pill-toggle" type="button" data-scenario="missingFields" aria-pressed="false">Missing Role / Metrics</button>
+          <button class="pill-toggle" type="button" data-scenario="dupTech" aria-pressed="false">Duplicate Primary Tech</button>
+          <button class="pill-toggle" type="button" data-scenario="longTitle" aria-pressed="false">Title &gt; 100 chars</button>
+          <button class="pill-toggle" type="button" data-scenario="eventOnly" aria-pressed="false">Event-Only Type</button>
+        </div>
+
+        <div class="rule-pills" id="pg-rules" aria-live="polite"></div>
+        <div class="status-banner status-ok" id="pg-status" role="status" aria-live="polite">Loading site-data.json...</div>
+
+        <div class="grid-2">
+          <div>
+            <div class="code-wrap">
+              <div class="code-head">
+                <span>Candidate Draft Input</span>
+                <button class="copy-btn" type="button">Copy</button>
+              </div>
+              <pre id="pg-input">{}</pre>
+            </div>
+          </div>
+          <div>
+            <div class="code-wrap">
+              <div class="code-head">
+                <span>Validation Result &amp; Serialized Dry-Run Payload</span>
+                <button class="copy-btn" type="button">Copy</button>
+              </div>
+              <pre id="pg-output">{}</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- WORKING EXAMPLES -->
+      <section id="examples" class="sheet" aria-labelledby="examples-heading">
+        <div class="section-head">
+          <div class="kicker">Working Examples</div>
+          <h2 id="examples-heading">Real workflows from verified runs</h2>
+          <p class="section-desc">
+            Every transcript matches the verified CLI/MCP contract and live smoke test against <code>https://mavenapi-prod.microsoft.com/api/</code>.
+          </p>
+        </div>
+
+        <div class="tablist" role="tablist" data-tabs="examples">
+          <button class="tab-btn" role="tab" aria-selected="true" data-target="ex-audit">1. Agent Contribution Audit</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-target="ex-plan">2. Batch Dry-Run Plan</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-target="ex-crud">3. Create, Diff &amp; High Impact</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-target="ex-vercel">4. Self-Host on Vercel</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-target="ex-http">5. Direct HTTP MCP Call</button>
+        </div>
+
+        <div class="tab-panel active" id="ex-audit">
+          <div class="grid-2">
+            <div class="sub-block">
+              <h3>Prompt to Your Agent</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>user prompt</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>Audit my public blog posts and GitHub releases from Sep 15 to Oct 15
+against my existing MVP profile. My blog posts average 300–400 weekly
+views. Prepare a dry-run submission plan for my approval before saving.</pre>
+              </div>
+              <ol class="steps">
+                <li>Checks <code>mvp auth status</code> and loads live taxonomies via <code>mvp metadata</code>.</li>
+                <li>Deduplicates against <code>mvp search --limit 1000</code> by normalized URL, title, and date.</li>
+                <li>Applies <code>SKILL.md</code> editorial defaults: first-person voice, omits tenant-testing remarks, notes weekly reach honestly in <code>privateDescription</code>.</li>
+                <li><strong>Hard-stops</strong> for human confirmation before any <code>--confirm</code> mutation.</li>
+              </ol>
+            </div>
+            <div class="sub-block">
+              <h3>Dry-Run Approval Table</h3>
+              <div class="table-scroll">
+                <table>
+                  <thead><tr><th>Action</th><th>Type</th><th>Title</th><th>Result</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td><span class="badge badge-read">Skip</span></td>
+                      <td><code>Blog</code></td>
+                      <td>Automating Conditional Access Audits</td>
+                      <td>Duplicate of ID <code>81001</code> (exact URL)</td>
+                    </tr>
+                    <tr>
+                      <td><span class="badge badge-write">Create</span></td>
+                      <td><code>Blog</code></td>
+                      <td>Zero-Paste Entra SPA OAuth on macOS</td>
+                      <td>First-person · private: <em>"Reported 300–400 weekly views."</em></td>
+                    </tr>
+                    <tr>
+                      <td><span class="badge badge-write">Create</span></td>
+                      <td><code>Open Source/...</code></td>
+                      <td>entra-audit-cli v1.2.0</td>
+                      <td><code>date</code> + <code>dateEnd</code> valid · 0 issues</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="ex-plan">
+          <div class="grid-2">
+            <div class="sub-block">
+              <h3>Command</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>mvp plan --file drafts.json</pre>
+              </div>
+              <p>Validates every item against live <code>SiteContent</code> + 13-type SPA rules and scans existing portal records for duplicates in one pass.</p>
+            </div>
+            <div class="sub-block">
+              <h3>Structured JSON Output</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>json (exit 0)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>{
+  "totalDrafts": 2,
+  "readyToCreate": 2,
+  "potentialDuplicates": 0,
+  "invalidCount": 0,
+  "driftWarnings": [],
+  "items": [
+    { "index": 0, "activityTypeName": "Blog", "recommendedAction": "create", "valid": true },
+    { "index": 1, "activityTypeName": "Open Source/Project/Sample code/Tools", "recommendedAction": "create", "valid": true }
+  ]
+}</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="ex-crud">
+          <div class="grid-2">
+            <div class="sub-block">
+              <h3>Guarded Mutations</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># Dry-run create preview (no POST)
+mvp create --file draft.json
+
+# Confirmed create + automatic GET read-back
+mvp create --file draft.json --confirm
+
+# Diff preview + confirmed update (blocks if editable=false)
+echo '{"numberOfViews": 2}' | mvp update 454980
+echo '{"numberOfViews": 2}' | mvp update 454980 --confirm
+
+# Toggle High Impact (checks highImpactToggleable)
+mvp high-impact set 454980 true --confirm</pre>
+              </div>
+            </div>
+            <div class="sub-block">
+              <h3>Verified Read-Back Response</h3>
+              <div class="code-wrap">
+                <div class="code-head"><span>json</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>{
+  "mode": "executed",
+  "action": "update",
+  "valid": true,
+  "activityId": 454980,
+  "diff": [{ "field": "numberOfViews", "before": 1, "after": 2 }],
+  "readAfterWriteMismatches": [],
+  "driftWarnings": []
+}</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="ex-vercel">
+          <div class="sub-block">
+            <h3>Self-Host Remote MCP on Vercel + Upstash Redis</h3>
+            <ol class="steps">
+              <li><strong>Attach Upstash Redis</strong> in Vercel Dashboard → Storage → Marketplace → Upstash Redis (sets <code>UPSTASH_REDIS_REST_URL</code> &amp; <code>UPSTASH_REDIS_REST_TOKEN</code>).</li>
+              <li><strong>Generate secrets</strong> and add them to Vercel Environment Variables:
+                <div class="code-wrap">
+                  <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>openssl rand -hex 32   # -> MCP_API_KEY
+openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
+# Optional: ALLOW_REMOTE_DELETE=false (default: false)</pre>
+                </div>
+              </li>
+              <li><strong>Deploy:</strong> <code>vercel --prod</code>, then push your local session with <code>mvp auth login --push</code> (or use <a href="/login">/login</a>).</li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="ex-http">
+          <div class="sub-block">
+            <h3>Direct Streamable HTTP JSON-RPC Smoke Check</h3>
+            <div class="code-wrap">
+              <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>curl -sS -X POST "<span data-origin-url>https://microsoft-mvp-agent.vercel.app</span>/mcp" \
+  -H "Authorization: Bearer $MCP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mvp_auth_status","arguments":{}}}'</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SOURCE-SYNCED CONTRACTS -->
+      <section id="contracts" class="sheet" aria-labelledby="contracts-heading">
+        <div class="section-head">
+          <div class="kicker">Generated From Source</div>
+          <h2 id="contracts-heading">MCP tool manifest &amp; CLI exit codes</h2>
+          <p class="section-desc">
+            Rendered directly from <code>/site-data.json</code> (built from <code>src/mcp/server.ts</code> and <code>src/core/constants.ts</code> during <code>npm run build</code>).
+          </p>
+        </div>
+
+        <div class="grid-2">
+          <div class="sub-block">
+            <h3>MCP Tools (<span id="tools-count">10</span>)</h3>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Tool</th><th>Safety</th><th>Description</th></tr></thead>
+                <tbody id="mcp-tools-tbody">
+                  <tr><td colspan="3">Loading tool manifest from /site-data.json...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="sub-block">
+            <h3>CLI Exit Codes (<code>mvp</code>)</h3>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Code</th><th>Constant</th><th>Agent Recovery</th></tr></thead>
+                <tbody id="exit-codes-tbody"></tbody>
+              </table>
+            </div>
+            <div class="callout-warn">
+              <strong>Entra SPA Auth &amp; Remote Delete Policy</strong>
+              Microsoft's MVP SPA registration (<code>e83f495c-dfa2-48e2-b1d9-3680b16e74e4</code>) restricts redirects to <code>https://mvp.microsoft.com</code> and caps SPA refresh tokens at 24 hours (<code>AADSTS700084</code>).
+              Hosted Vercel deployments keep <code>ALLOW_REMOTE_DELETE=false</code> by default so destructive deletes remain local/portal-only.
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="container">
+      <div class="footer-bar">
+        <div><strong>microsoft-mvp-agent</strong> · Technical Reference</div>
+        <div class="footer-links">
+          <a href="/">Get Started</a>
+          <a href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="/llms.txt">llms.txt</a>
+          <a href="/SKILL.md">SKILL.md</a>
+          <a href="/site-data.json">site-data.json</a>
+          <a href="/login">Login</a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/bayer-field.js"></script>
+  <script>
+    (function initPlaygroundAndContracts() {
+      let siteData = null;
+      let activeScenario = "valid";
+
+      const typeSelect = document.getElementById("pg-type");
+      const techSelect = document.getElementById("pg-tech");
+      const rulesEl = document.getElementById("pg-rules");
+      const statusEl = document.getElementById("pg-status");
+      const inputEl = document.getElementById("pg-input");
+      const outputEl = document.getElementById("pg-output");
+      const syncBtn = document.getElementById("pg-sync-btn");
+      const syncLabel = syncBtn.querySelector("span");
+
+      function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      }
+
+      function renderContracts(data) {
+        document.getElementById("tools-count").textContent = String(data.mcpTools.length);
+
+        const toolsBody = document.getElementById("mcp-tools-tbody");
+        toolsBody.innerHTML = data.mcpTools
+          .map((t) => {
+            const badge = t.readOnlyHint
+              ? '<span class="badge badge-read">readOnly</span>'
+              : t.destructiveHint
+                ? '<span class="badge badge-danger">destructive</span>'
+                : '<span class="badge badge-write">confirm:false</span>';
+            const remoteNote = t.disabledOnVercelByDefault
+              ? " <em>(disabled remotely by default)</em>"
+              : "";
+            return (
+              "<tr><td><code>" +
+              escapeHtml(t.name) +
+              "</code></td><td>" +
+              badge +
+              "</td><td>" +
+              escapeHtml(t.description) +
+              remoteNote +
+              "</td></tr>"
+            );
+          })
+          .join("");
+
+        const exitDescriptions = {
+          OK: "Parse structured JSON stdout.",
+          VALIDATION_ERROR: "Fix invalid fields listed in issues[] and re-validate.",
+          AUTH_REQUIRED: "Ask user to run `mvp auth login` (or use `/login`).",
+          API_OR_RUNTIME_ERROR: "Surface redacted portal/network error to user.",
+        };
+        const exitBody = document.getElementById("exit-codes-tbody");
+        exitBody.innerHTML = Object.entries(data.exitCodes)
+          .map(
+            ([k, code]) =>
+              "<tr><td><code>" +
+              code +
+              "</code></td><td><code>" +
+              escapeHtml(k) +
+              "</code></td><td>" +
+              escapeHtml(exitDescriptions[k] || "") +
+              "</td></tr>"
+          )
+          .join("");
+      }
+
+      function populateSelects(data) {
+        const prevType = typeSelect.value;
+        const prevTech = techSelect.value;
+        typeSelect.innerHTML = data.activityTypes
+          .map((t) => '<option value="' + escapeHtml(t.name) + '">' + escapeHtml(t.name) + "</option>")
+          .join("");
+        techSelect.innerHTML = data.technologyAreas
+          .map((a) => '<option value="' + escapeHtml(a) + '">' + escapeHtml(a) + "</option>")
+          .join("");
+        if (prevType && data.activityTypes.some((t) => t.name === prevType)) typeSelect.value = prevType;
+        if (prevTech && data.technologyAreas.includes(prevTech)) techSelect.value = prevTech;
+        else if (data.technologyAreas.includes("Identity & Access")) techSelect.value = "Identity & Access";
+      }
+
+      function buildDraft(typeObj, tech, scenario) {
+        const r = typeObj.rules;
+        const otherTech = siteData.technologyAreas.find((t) => t !== tech) || tech;
+        const draft = {
+          activityTypeName: scenario === "eventOnly" ? "Speaker/Presenter for Event" : typeObj.name,
+          title:
+            scenario === "longTitle"
+              ? "A".repeat(108)
+              : "Community " + typeObj.name + " on " + tech,
+          description:
+            "I published and shared a practical " +
+            typeObj.name.toLowerCase() +
+            " walkthrough covering " +
+            tech +
+            " patterns for community practitioners.",
+          privateDescription: "Reported 300-400 weekly views.",
+          date: "2026-10-04T00:00:00.000Z",
+          technologyFocusArea: tech,
+          additionalTechnologyAreas: scenario === "dupTech" ? [tech] : [otherTech],
+          targetAudience: ["Developer", "IT Pro"],
+        };
+
+        if (r.dateEndMode === "required") {
+          draft.dateEnd = "2026-10-11T00:00:00.000Z";
+        } else if (r.dateEndMode === "conditional_isCurrent") {
+          draft.isCurrent = true;
+        }
+
+        if (r.urlRequired || scenario === "httpUrl") {
+          draft.url =
+            scenario === "httpUrl"
+              ? "http://insecure.example.com/mvp-post"
+              : "https://example.com/mvp-contribution";
+        }
+
+        if (scenario !== "missingFields") {
+          if (r.roleRequired && typeObj.supportedRoles.length > 0) {
+            draft.role = typeObj.supportedRoles[0];
+          }
+          for (const m of r.requiredMetrics) {
+            draft[m] = m === "numberOfSessions" ? 1 : 300;
+          }
+          if (r.requiresMicrosoftEvent) {
+            draft.microsoftEvent = siteData.microsoftEvents[0] || "Build";
+          }
+        }
+        return draft;
+      }
+
+      function validateClientSide(draft, data) {
+        const issues = [];
+        const liveType = data.activityTypes.find((t) => t.name === draft.activityTypeName);
+        if (!liveType) {
+          const isEvent = (data.eventOnlyActivityTypes || []).includes(draft.activityTypeName);
+          issues.push({
+            field: "activityTypeName",
+            code: isEvent ? "event_only_type" : "invalid_taxonomy",
+            message: isEvent
+              ? "'" + draft.activityTypeName + "' is event-scoped (isForEvent=true) and cannot be posted to /api/Activities."
+              : "Unknown activityTypeName.",
+          });
+        }
+        if (draft.title.length > 100) {
+          issues.push({ field: "title", code: "too_big", message: "Title must be <= 100 characters (got " + draft.title.length + ")" });
+        }
+        if ((draft.additionalTechnologyAreas || []).includes(draft.technologyFocusArea)) {
+          issues.push({
+            field: "additionalTechnologyAreas",
+            code: "duplicate_primary_tech",
+            message: "additionalTechnologyAreas cannot repeat primary technologyFocusArea '" + draft.technologyFocusArea + "'",
+          });
+        }
+        if (liveType && liveType.rules) {
+          const r = liveType.rules;
+          if (r.urlRequired && !draft.url) {
+            issues.push({ field: "url", code: "required", message: "url is required for '" + liveType.name + "' (https://)" });
+          } else if (draft.url && !draft.url.startsWith("https://")) {
+            issues.push({ field: "url", code: "invalid_url", message: "url must start with https:// (got '" + draft.url + "')" });
+          }
+          if (r.roleRequired && !draft.role) {
+            issues.push({
+              field: "role",
+              code: "required",
+              message: "role is required for '" + liveType.name + "'. Allowed: " + liveType.supportedRoles.join(", "),
+            });
+          }
+          for (const m of r.requiredMetrics) {
+            if (draft[m] === undefined) {
+              issues.push({ field: m, code: "required_metric", message: "Numeric metric '" + m + "' (>= 0) is required for '" + liveType.name + "'" });
+            }
+          }
+          if (r.requiresMicrosoftEvent && !draft.microsoftEvent) {
+            issues.push({ field: "microsoftEvent", code: "required", message: "microsoftEvent is required for '" + liveType.name + "'" });
+          }
+        }
+
+        if (issues.length > 0) {
+          return { valid: false, exitCode: 2, issues, serializedPayload: null };
+        }
+
+        const omitDateEnd = liveType.rules.dateEndMode === "omitted";
+        const activity = {
+          id: 0,
+          userProfileId: 498492,
+          tenant: "MVP",
+          activityTypeName: draft.activityTypeName,
+          typeName: draft.activityTypeName,
+          title: draft.title,
+          description: draft.description,
+          privateDescription: draft.privateDescription || "",
+          date: draft.date,
+          ...(omitDateEnd ? {} : { dateEnd: draft.dateEnd }),
+          url: draft.url || "",
+          technologyFocusArea: draft.technologyFocusArea,
+          additionalTechnologyAreas: draft.additionalTechnologyAreas || [],
+          targetAudience: draft.targetAudience,
+          role: draft.role || "",
+          quantity: 1,
+          numberOfViews: draft.numberOfViews || 0,
+          liveStreamViews: draft.liveStreamViews || 0,
+          onDemandViews: draft.onDemandViews || 0,
+          inPersonAttendees: draft.inPersonAttendees || 0,
+          numberOfSessions: draft.numberOfSessions || 0,
+          subscriberBase: draft.subscriberBase || 0,
+          microsoftEvent: draft.microsoftEvent || "",
+          isHighImpact: false,
+          isCurrent: Boolean(draft.isCurrent),
+        };
+        return {
+          valid: true,
+          exitCode: 0,
+          issues: [],
+          driftWarnings: data.driftWarnings || [],
+          serializedPayload: { activity },
+        };
+      }
+
+      function renderPlayground() {
+        if (!siteData) return;
+        const typeObj = siteData.activityTypes.find((t) => t.name === typeSelect.value) || siteData.activityTypes[0];
+        const tech = techSelect.value || siteData.technologyAreas[0];
+        const r = typeObj.rules;
+
+        rulesEl.innerHTML = [
+          '<span class="chip">dateEnd: ' + escapeHtml(r.dateEndMode) + "</span>",
+          '<span class="chip">url: ' + (r.urlRequired ? "required (https://)" : "optional") + "</span>",
+          '<span class="chip">roles: ' + escapeHtml(typeObj.supportedRoles.length ? typeObj.supportedRoles.join(", ") : "none") + "</span>",
+          '<span class="chip">metrics: ' + escapeHtml(r.requiredMetrics.length ? r.requiredMetrics.join(", ") : "none") + "</span>",
+        ].join("");
+
+        const draft = buildDraft(typeObj, tech, activeScenario);
+        const result = validateClientSide(draft, siteData);
+
+        inputEl.textContent = JSON.stringify(draft, null, 2);
+        outputEl.textContent = JSON.stringify(result, null, 2);
+
+        if (result.valid) {
+          statusEl.className = "status-banner status-ok";
+          statusEl.textContent =
+            "PASS · exit code 0 · Ready for dry-run POST /api/Activities (" +
+            (r.dateEndMode === "omitted" ? "dateEnd omitted per SPA Yt()" : "dateEnd enforced") +
+            ")";
+        } else {
+          statusEl.className = "status-banner status-err";
+          statusEl.textContent =
+            "BLOCKED · exit code 2 · " + result.issues.length + " validation issue(s) caught before hitting Microsoft API";
+        }
+      }
+
+      document.querySelectorAll("[data-scenario]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeScenario = btn.dataset.scenario;
+          document.querySelectorAll("[data-scenario]").forEach((b) => {
+            b.setAttribute("aria-pressed", String(b === btn));
+          });
+          renderPlayground();
+        });
+      });
+
+      typeSelect.addEventListener("change", renderPlayground);
+      techSelect.addEventListener("change", renderPlayground);
+
+      syncBtn.addEventListener("click", async () => {
+        syncBtn.disabled = true;
+        syncLabel.textContent = "Syncing /api/metadata...";
+        try {
+          const res = await fetch("/api/metadata");
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const live = await res.json();
+          siteData = {
+            ...siteData,
+            source: "live",
+            activityTypes: live.activityTypes,
+            eventOnlyActivityTypes: live.eventOnlyActivityTypes || siteData.eventOnlyActivityTypes,
+            technologyAreas: live.technologyAreas,
+            targetAudiences: live.targetAudiences,
+            microsoftEvents: live.microsoftEvents,
+            driftWarnings: live.driftWarnings || [],
+          };
+          populateSelects(siteData);
+          renderPlayground();
+          syncLabel.textContent = "Synced live (" + live.technologyAreas.length + " areas)";
+        } catch {
+          syncLabel.textContent = "Bundled fallback active";
+        } finally {
+          syncBtn.disabled = false;
+        }
+      });
+
+      fetch("/site-data.json")
+        .then((r) => r.json())
+        .then((data) => {
+          siteData = data;
+          renderContracts(data);
+          populateSelects(data);
+          renderPlayground();
+        })
+        .catch(() => {
+          statusEl.className = "status-banner status-err";
+          statusEl.textContent = "Failed to load /site-data.json";
+        });
+    })();
+  </script>
+</body>
+</html>

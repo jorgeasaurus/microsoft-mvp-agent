@@ -1,0 +1,462 @@
+{
+  "generatedAt": "2026-12-16T16:01:33.311Z",
+  "source": "bundled",
+  "exitCodes": {
+    "OK": 0,
+    "VALIDATION_ERROR": 2,
+    "AUTH_REQUIRED": 3,
+    "API_OR_RUNTIME_ERROR": 4
+  },
+  "mcpTools": [
+    {
+      "name": "mvp_auth_status",
+      "title": "MVP Auth Status",
+      "description": "Check Microsoft MVP Keychain session state without exposing tokens. Reports whether silent refresh is available or `mvp auth login` is needed (SPA refresh tokens expire after 24h).",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "disabledOnVercelByDefault": false
+    },
+    {
+      "name": "mvp_get_metadata",
+      "title": "Get Live MVP Metadata",
+      "description": "Fetch live non-event MVP activity types, supported roles, technology focus areas, target audiences, Microsoft events, per-type SPA validation rules, and schema drift warnings from SiteContent/Activity/Common/Data.",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "disabledOnVercelByDefault": false
+    },
+    {
+      "name": "mvp_get_profile",
+      "title": "Get MVP Profile Summary",
+      "description": "Fetch the authenticated user's MVP UserStatus and profile summary.",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "disabledOnVercelByDefault": false
+    },
+    {
+      "name": "mvp_search_activities",
+      "title": "Search MVP Activities",
+      "description": "Search existing Microsoft MVP activities with optional text, date range, type, technology area, target audience, and High Impact filters.",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "disabledOnVercelByDefault": false
+    },
+    {
+      "name": "mvp_get_activity",
+      "title": "Get MVP Activity Detail",
+      "description": "Fetch a single MVP activity by ID along with editable/deletable flags and any schema drift warnings.",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "disabledOnVercelByDefault": false
+    },
+    {
+      "name": "mvp_plan_activities",
+      "title": "Plan & Validate Activity Batch (Dry Run)",
+      "description": "Validate one or more candidate MVP activities against live SiteContent taxonomies + SPA rules and check existing portal entries for duplicates without mutating the portal.",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "disabledOnVercelByDefault": false
+    },
+    {
+      "name": "mvp_create_activity",
+      "title": "Create MVP Activity (Dry-Run Default)",
+      "description": "Validate, check duplicates, and preview (confirm=false) or submit (confirm=true) a new MVP activity with read-after-write verification. Always show the dry-run preview to the user before setting confirm=true.",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "disabledOnVercelByDefault": false
+    },
+    {
+      "name": "mvp_update_activity",
+      "title": "Update MVP Activity (Dry-Run Default)",
+      "description": "Enforce editable=true, compute a field diff preview (confirm=false), or apply the PUT update (confirm=true) with read-after-write verification.",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "disabledOnVercelByDefault": false
+    },
+    {
+      "name": "mvp_delete_activity",
+      "title": "Delete MVP Activity (Dry-Run Default)",
+      "description": "Enforce deletable=true and preview (confirm=false) or permanently delete (confirm=true) an MVP activity using ?isApplying=false with post-delete absence verification.",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "disabledOnVercelByDefault": true
+    },
+    {
+      "name": "mvp_set_high_impact",
+      "title": "Toggle High Impact Flag (Dry-Run Default)",
+      "description": "Preview (confirm=false) or toggle (confirm=true) the isHighImpact flag on an MVP activity after checking highImpactToggleable.",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "disabledOnVercelByDefault": false
+    }
+  ],
+  "activityTypes": [
+    {
+      "name": "Blog",
+      "locKey": "MVP_ACTIVITY_TYPE_BLOG",
+      "supportedRoles": [
+        "Author",
+        "Contributor"
+      ],
+      "rules": {
+        "dateEndMode": "omitted",
+        "urlRequired": true,
+        "roleRequired": true,
+        "requiredMetrics": [
+          "numberOfViews"
+        ],
+        "supportsQuantity": true,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Book/E-book",
+      "locKey": "MVP_ACTIVITY_TYPE_BOOK_OR_EBOOK",
+      "supportedRoles": [
+        "Author",
+        "Contributor"
+      ],
+      "rules": {
+        "dateEndMode": "omitted",
+        "urlRequired": true,
+        "roleRequired": true,
+        "requiredMetrics": [
+          "numberOfViews"
+        ],
+        "supportsQuantity": false,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Article",
+      "locKey": "MVP_ACTIVITY_TYPE_ARTICLE",
+      "supportedRoles": [
+        "Author",
+        "Contributor"
+      ],
+      "rules": {
+        "dateEndMode": "omitted",
+        "urlRequired": true,
+        "roleRequired": true,
+        "requiredMetrics": [
+          "numberOfViews"
+        ],
+        "supportsQuantity": true,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Podcast",
+      "locKey": "MVP_ACTIVITY_TYPE_PODCAST",
+      "supportedRoles": [
+        "Contributor",
+        "Host"
+      ],
+      "rules": {
+        "dateEndMode": "omitted",
+        "urlRequired": true,
+        "roleRequired": true,
+        "requiredMetrics": [
+          "liveStreamViews",
+          "numberOfSessions",
+          "onDemandViews"
+        ],
+        "supportsQuantity": true,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Video",
+      "locKey": "MVP_ACTIVITY_TYPE_VIDEO",
+      "supportedRoles": [
+        "Contributor",
+        "Host"
+      ],
+      "rules": {
+        "dateEndMode": "omitted",
+        "urlRequired": true,
+        "roleRequired": true,
+        "requiredMetrics": [
+          "liveStreamViews",
+          "numberOfSessions",
+          "onDemandViews"
+        ],
+        "supportsQuantity": false,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Content Feedback and Editing",
+      "locKey": "MVP_ACTIVITY_TYPE_CONTENT",
+      "supportedRoles": [],
+      "rules": {
+        "dateEndMode": "omitted",
+        "urlRequired": false,
+        "roleRequired": false,
+        "requiredMetrics": [],
+        "supportsQuantity": true,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Online Support",
+      "locKey": "MVP_ACTIVITY_TYPE_ONLINE_SUPPORT",
+      "supportedRoles": [
+        "Contributor",
+        "Moderator"
+      ],
+      "rules": {
+        "dateEndMode": "required",
+        "urlRequired": true,
+        "roleRequired": true,
+        "requiredMetrics": [],
+        "supportsQuantity": true,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Open Source/Project/Sample code/Tools",
+      "locKey": "MVP_ACTIVITY_TYPE_SAMPLE_CODE_PROJECT_TOOLS",
+      "supportedRoles": [],
+      "rules": {
+        "dateEndMode": "required",
+        "urlRequired": true,
+        "roleRequired": false,
+        "requiredMetrics": [],
+        "supportsQuantity": false,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Product Feedback",
+      "locKey": "MVP_ACTIVITY_TYPE_PRODUCT_FEEDBACK",
+      "supportedRoles": [],
+      "rules": {
+        "dateEndMode": "omitted",
+        "urlRequired": false,
+        "roleRequired": false,
+        "requiredMetrics": [],
+        "supportsQuantity": false,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Mentorship/Coaching",
+      "locKey": "MVP_ACTIVITY_TYPE_MENTORSHIP_COACHING",
+      "supportedRoles": [
+        "Organizer",
+        "Mentor",
+        "Other"
+      ],
+      "rules": {
+        "dateEndMode": "conditional_isCurrent",
+        "urlRequired": false,
+        "roleRequired": true,
+        "requiredMetrics": [],
+        "supportsQuantity": true,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Speaker/Presenter at Microsoft Event",
+      "locKey": "MVP_ACTIVITY_TYPE_SPEAKER_MICROSOFT_EVENT",
+      "supportedRoles": [
+        "Speaker"
+      ],
+      "rules": {
+        "dateEndMode": "omitted",
+        "urlRequired": true,
+        "roleRequired": false,
+        "requiredMetrics": [
+          "inPersonAttendees",
+          "liveStreamViews"
+        ],
+        "supportsQuantity": false,
+        "requiresMicrosoftEvent": true,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "Speaker/Presenter at Third-party event",
+      "locKey": "MVP_ACTIVITY_TYPE_SPEAKER_THIRD_PARTY_EVENT",
+      "supportedRoles": [
+        "Speaker"
+      ],
+      "rules": {
+        "dateEndMode": "omitted",
+        "urlRequired": true,
+        "roleRequired": false,
+        "requiredMetrics": [
+          "inPersonAttendees",
+          "liveStreamViews",
+          "onDemandViews"
+        ],
+        "supportsQuantity": false,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    },
+    {
+      "name": "User Group Owner",
+      "locKey": "MVP_ACTIVITY_TYPE_USER_GROUP_OWNER",
+      "supportedRoles": [],
+      "rules": {
+        "dateEndMode": "required",
+        "urlRequired": true,
+        "roleRequired": false,
+        "requiredMetrics": [
+          "inPersonAttendees",
+          "liveStreamViews",
+          "subscriberBase",
+          "numberOfSessions"
+        ],
+        "supportsQuantity": false,
+        "requiresMicrosoftEvent": false,
+        "requiresTechnologyFocusArea": true
+      }
+    }
+  ],
+  "eventOnlyActivityTypes": [
+    "Speaker/Presenter for Event",
+    "Content Feedback and Editing for Event",
+    "Online Support for Event",
+    "Sample Code/Project/Tools for Event",
+    "Mentorship/Coaching for Event",
+    "Co-organizer for Event",
+    "Selection committee for Event",
+    "Planning committee for Event"
+  ],
+  "technologyAreas": [
+    ".NET",
+    "Access",
+    "AI ERP",
+    "Analysis Services",
+    "Azure Application PaaS",
+    "Azure Arc (Arc SQL Server, Arc SQL MI)",
+    "Azure Compute Infrastructure",
+    "Azure Cosmos DB",
+    "Azure Database for MySQL",
+    "Azure Database for PostgreSQL",
+    "Azure Edge Devices",
+    "Azure HPC & AI Infrastructure",
+    "Azure Hybrid & Migration",
+    "Azure Infrastructure as Code",
+    "Azure Innovation Hub",
+    "Azure Integration PaaS",
+    "Azure IoT Services & Development",
+    "Azure Kubernetes and Open Source",
+    "Azure Networking",
+    "Azure Operations & Management",
+    "Azure Solutions & Ecosystem",
+    "Azure SQL (Database, Pools, Serverless, Hyperscale, Managed Instance, Virtual Machines)",
+    "Azure Storage",
+    "Azure Virtual Desktop",
+    "Azure Well-Architected & Resiliency",
+    "Business Central",
+    "C++",
+    "Clipchamp",
+    "Cloud Security (Microsoft Defender for Cloud, Azure network security products, GitHub Advanced Security)",
+    "Copilot Studio",
+    "Customer Experience",
+    "Customer Service",
+    "Data Integration",
+    "Database Development & DevOps",
+    "Datacenter Management (Group Policy, System Center)",
+    "Developer Security",
+    "Developer Tools",
+    "DevOps",
+    "Enterprise and Platform Security",
+    "Excel",
+    "Exchange",
+    "Fabric Analytics",
+    "High Availability",
+    "Hyper-V",
+    "Identity & Access",
+    "Java",
+    "Linux on Hyper-V",
+    "Loop",
+    "M365 Copilot",
+    "M365 Copilot Extensibility",
+    "M365 Development",
+    "Mesh",
+    "Microsoft 365",
+    "Microsoft Fabric",
+    "Microsoft Foundry",
+    "Microsoft Graph",
+    "Microsoft Intune",
+    "Microsoft Purview",
+    "Microsoft Purview - Data Governance",
+    "Microsoft Security Copilot",
+    "Microsoft Teams",
+    "Microsoft Viva",
+    "OneDrive",
+    "OneLake",
+    "OneNote",
+    "On-premises and Hybrid AKS, Container Management",
+    "On-Premises Identity",
+    "On-Premises Networking",
+    "On-Premises Storage",
+    "Outlook",
+    "Paginated Operational Reports (RDL)",
+    "Planner",
+    "Power Apps",
+    "Power Automate",
+    "Power BI",
+    "Power Pages",
+    "PowerPoint",
+    "PowerShell",
+    "Python",
+    "Real-Time Intelligence",
+    "SharePoint",
+    "SIEM & XDR (Microsoft Sentinel & Microsoft Defender XDR suite)",
+    "SQL Server (on Windows, Linux, Containers)",
+    "SQL Server ML Services",
+    "Surface",
+    "Tools & Connectivity",
+    "Visio",
+    "Web Development",
+    "Windows",
+    "Windows 365",
+    "Windows Design",
+    "Windows Development",
+    "Windows Server",
+    "Word"
+  ],
+  "targetAudiences": [
+    "Developer",
+    "IT Pro",
+    "Business Decision Maker",
+    "Technical Decision Maker",
+    "Student",
+    "Other"
+  ],
+  "microsoftEvents": [
+    "MLSA Summit",
+    "MVP Summit",
+    "RD Summit",
+    "Build",
+    "Ignite",
+    "Inspire",
+    "Other"
+  ],
+  "driftWarnings": []
+}

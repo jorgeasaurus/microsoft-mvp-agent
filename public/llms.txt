@@ -1,0 +1,64 @@
+# microsoft-mvp-agent
+
+> Type-safe CLI (`mvp`), stdio & Streamable HTTP MCP server (`mvp-mcp` / `/mcp`), and Agent Skill (`SKILL.md`) for the Microsoft MVP portal (`https://mvp.microsoft.com/` / `https://mavenapi-prod.microsoft.com/api/`).
+
+## Source & Endpoints
+
+- Source repository: `https://github.com/jorgeasaurus/microsoft-mvp-agent`
+- `GET /` — Quick-start landing page for humans and agents (macOS, Windows, Linux, Remote MCP).
+- `GET /docs` — Technical reference, architecture, working examples, MCP tool manifest, and interactive 13-type SPA validator playground.
+- `GET /llms.txt` — Machine-readable agent index (this file, generated from `src/`).
+- `GET /SKILL.md` — Canonical agent workflow, editorial defaults, and confirmation gates.
+- `GET /site-data.json` — Bundled live SiteContent taxonomy snapshot + MCP tool manifest.
+- `GET /api/metadata` — Public cached live proxy for `GET /api/SiteContent/Activity/Common/Data?tenant=MVP`.
+- `POST /mcp` (rewrite to `/api/mcp`) — Stateless Streamable HTTP MCP server. Requires `Authorization: Bearer <MCP_API_KEY>`.
+- `POST /api/auth/push` — Stores locally authenticated sessions encrypted with AES-256-GCM in Upstash Redis (<=24h TTL). Requires `Authorization: Bearer <MCP_API_KEY>`.
+- `GET /login` & `POST /api/auth/login` — Protected browser fallback login when away from your computer.
+
+## MCP Tools (10 total — generated from src/mcp/server.ts)
+
+### Read-Only (`readOnlyHint: true`)
+- `mvp_auth_status` — Check Microsoft MVP Keychain session state without exposing tokens. Reports whether silent refresh is available or `mvp auth login` is needed (SPA refresh tokens expire after 24h).
+- `mvp_get_metadata` — Fetch live non-event MVP activity types, supported roles, technology focus areas, target audiences, Microsoft events, per-type SPA validation rules, and schema drift warnings from SiteContent/Activity/Common/Data.
+- `mvp_get_profile` — Fetch the authenticated user's MVP UserStatus and profile summary.
+- `mvp_search_activities` — Search existing Microsoft MVP activities with optional text, date range, type, technology area, target audience, and High Impact filters.
+- `mvp_get_activity` — Fetch a single MVP activity by ID along with editable/deletable flags and any schema drift warnings.
+- `mvp_plan_activities` — Validate one or more candidate MVP activities against live SiteContent taxonomies + SPA rules and check existing portal entries for duplicates without mutating the portal.
+
+### Mutating (all default to `confirm: false` dry-run preview)
+- `mvp_create_activity` — Validate, check duplicates, and preview (confirm=false) or submit (confirm=true) a new MVP activity with read-after-write verification. Always show the dry-run preview to the user before setting confirm=true.
+- `mvp_update_activity` — Enforce editable=true, compute a field diff preview (confirm=false), or apply the PUT update (confirm=true) with read-after-write verification.
+- `mvp_delete_activity` (`destructiveHint: true`, disabled remotely unless `ALLOW_REMOTE_DELETE=true`) — Enforce deletable=true and preview (confirm=false) or permanently delete (confirm=true) an MVP activity using ?isApplying=false with post-delete absence verification.
+- `mvp_set_high_impact` — Preview (confirm=false) or toggle (confirm=true) the isHighImpact flag on an MVP activity after checking highImpactToggleable.
+
+## Supported Non-Event MVP Activity Types (13)
+
+- `Blog` | dateEnd: omitted | url: required (https://) | roles: Author/Contributor | requiredMetrics: numberOfViews
+- `Book/E-book` | dateEnd: omitted | url: required (https://) | roles: Author/Contributor | requiredMetrics: numberOfViews
+- `Article` | dateEnd: omitted | url: required (https://) | roles: Author/Contributor | requiredMetrics: numberOfViews
+- `Podcast` | dateEnd: omitted | url: required (https://) | roles: Contributor/Host | requiredMetrics: liveStreamViews, numberOfSessions, onDemandViews
+- `Video` | dateEnd: omitted | url: required (https://) | roles: Contributor/Host | requiredMetrics: liveStreamViews, numberOfSessions, onDemandViews
+- `Content Feedback and Editing` | dateEnd: omitted | url: optional | roles: none | requiredMetrics: none
+- `Online Support` | dateEnd: required | url: required (https://) | roles: Contributor/Moderator | requiredMetrics: none
+- `Open Source/Project/Sample code/Tools` | dateEnd: required | url: required (https://) | roles: none | requiredMetrics: none
+- `Product Feedback` | dateEnd: omitted | url: optional | roles: none | requiredMetrics: none
+- `Mentorship/Coaching` | dateEnd: conditional_isCurrent | url: optional | roles: Organizer/Mentor/Other | requiredMetrics: none
+- `Speaker/Presenter at Microsoft Event` | dateEnd: omitted | url: required (https://) | roles: Speaker | requiredMetrics: inPersonAttendees, liveStreamViews
+- `Speaker/Presenter at Third-party event` | dateEnd: omitted | url: required (https://) | roles: Speaker | requiredMetrics: inPersonAttendees, liveStreamViews, onDemandViews
+- `User Group Owner` | dateEnd: required | url: required (https://) | roles: none | requiredMetrics: inPersonAttendees, liveStreamViews, subscriberBase, numberOfSessions
+
+## CLI Exit-Code Contract (`mvp`)
+
+- `0` — OK
+- `2` — Validation or input error (inspect `issues[]`)
+- `3` — Auth missing or 24h Entra SPA refresh expired (`AADSTS700084`); human must run `mvp auth login` (or `mvp auth login --push`)
+- `4` — Portal API or runtime error (redacted)
+
+## Mandatory Agent Workflow
+
+1. Check `mvp_auth_status` / `mvp auth status`. Never ask the user to paste raw access/refresh tokens into chat.
+2. Load live taxonomies via `mvp_get_metadata` / `mvp metadata`. Never guess activity types, roles, technology areas, or target audiences.
+3. Deduplicate candidate contributions against `mvp_search_activities` / `mvp search`.
+4. Follow editorial defaults in `/SKILL.md` (first-person `description`, omit tenant-testing remarks unless requested, record user-reported reach periods in `privateDescription`).
+5. Run `mvp_plan_activities` / `mvp plan` and HARD STOP to present the dry-run summary/diff for explicit human approval before passing `confirm: true` / `--confirm`.
+6. Verify `readAfterWriteMismatches: []` and zero unexpected `driftWarnings` after confirmed writes.
