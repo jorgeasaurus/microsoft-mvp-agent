@@ -468,6 +468,10 @@ describe("Vercel Landing Page, /api/metadata & Contract Parity", () => {
     assert.ok(docsHtml.includes('id="contracts"'));
     assert.ok(docsHtml.includes("https://github.com/jorgeasaurus/microsoft-mvp-agent"));
 
+    // Vercel Web Analytics script on both public pages (omitted on /login)
+    assert.ok(html.includes('/_vercel/insights/script.js'));
+    assert.ok(docsHtml.includes('/_vercel/insights/script.js'));
+
     // Verify JS parses cleanly
     assert.doesNotThrow(() => new Function(bayerJs));
     const docsScript = docsHtml.match(/<script>([\s\S]*?)<\/script>/);
