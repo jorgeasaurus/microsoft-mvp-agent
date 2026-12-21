@@ -459,7 +459,7 @@ openssl rand -hex 32   # -> SESSION_ENCRYPTION_KEY (AES-256-GCM)
           .map(
             ([k, code]) =>
               "<tr><td><code>" +
-              code +
+              escapeHtml(code) +
               "</code></td><td><code>" +
               escapeHtml(k) +
               "</code></td><td>" +

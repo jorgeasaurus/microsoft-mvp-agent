@@ -10,6 +10,7 @@ import {
   findLocalChromiumBinary,
   getAuthBrowserProfileDir,
   openUrlInDefaultBrowser,
+  parseDevToolsActivePort,
   selectCdpTransport,
 } from "../dist/core/auth.js";
 import { SPA_REFRESH_TOKEN_MAX_LIFETIME_MS } from "../dist/core/constants.js";
@@ -206,10 +207,18 @@ describe("Cross-Platform (Windows, macOS, Linux) Support", () => {
     });
   });
 
-  it("selects port-based CDP on Windows and pipe-based CDP on macOS/Linux", () => {
+  it("selects port-based CDP on Windows and pipe-based CDP on macOS/Linux and validates DevToolsActivePort strictly", () => {
     assert.equal(selectCdpTransport("win32"), "port");
     assert.equal(selectCdpTransport("darwin"), "pipe");
     assert.equal(selectCdpTransport("linux"), "pipe");
+
+    assert.equal(
+      parseDevToolsActivePort("52284\n/devtools/browser/1859deae-9221\n"),
+      "ws://127.0.0.1:52284/devtools/browser/1859deae-9221"
+    );
+    assert.equal(parseDevToolsActivePort("99999\n/devtools/browser/abc"), null);
+    assert.equal(parseDevToolsActivePort("52284\n//evil.example/x"), null);
+    assert.equal(parseDevToolsActivePort("52284\n/devtools/page/abc"), null);
   });
 
   it("discovers Windows Edge/Chrome paths and uses LOCALAPPDATA for browser auth profile", () => {

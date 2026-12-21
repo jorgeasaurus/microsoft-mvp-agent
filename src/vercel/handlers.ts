@@ -18,6 +18,72 @@ import { createMvpMcpServer } from "../mcp/server.js";
 
 const MIN_API_KEY_BYTES = 32;
 const PUBLIC_METADATA_TTL_MS = 10 * 60 * 1000;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_BUCKETS = 2000;
+
+interface RateLimitBucket {
+  count: number;
+  resetAt: number;
+}
+
+const rateLimitBuckets = new Map<string, RateLimitBucket>();
+
+export function resetRateLimits(): void {
+  rateLimitBuckets.clear();
+}
+
+function getClientIp(request: Request): string {
+  const vercelFwd = request.headers.get("x-vercel-forwarded-for");
+  if (vercelFwd) return vercelFwd.split(",")[0]!.trim() || "unknown";
+  const fwd = request.headers.get("x-forwarded-for");
+  if (fwd) return fwd.split(",")[0]!.trim() || "unknown";
+  const realIp = request.headers.get("x-real-ip");
+  if (realIp) return realIp.trim() || "unknown";
+  return "local";
+}
+
+function checkRateLimit(
+  request: Request,
+  scope: string,
+  limit: number,
+  windowMs = RATE_LIMIT_WINDOW_MS
+): Response | null {
+  const now = Date.now();
+  const key = `${scope}:${getClientIp(request)}`;
+  const existing = rateLimitBuckets.get(key);
+
+  if (!existing || now >= existing.resetAt) {
+    if (rateLimitBuckets.size >= RATE_LIMIT_MAX_BUCKETS) {
+      for (const [k, v] of rateLimitBuckets) {
+        if (now >= v.resetAt) rateLimitBuckets.delete(k);
+      }
+      if (rateLimitBuckets.size >= RATE_LIMIT_MAX_BUCKETS) {
+        const oldestKey = rateLimitBuckets.keys().next().value;
+        if (oldestKey) rateLimitBuckets.delete(oldestKey);
+      }
+    }
+    rateLimitBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return null;
+  }
+
+  existing.count++;
+  if (existing.count > limit) {
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((existing.resetAt - now) / 1000)
+    );
+    return jsonResponse(
+      {
+        error: "RATE_LIMITED",
+        message: "Too many requests. Retry shortly.",
+        retryAfterSeconds,
+      },
+      429,
+      { "Retry-After": String(retryAfterSeconds) }
+    );
+  }
+  return null;
+}
 
 let sharedPublicMetadataCache: MetadataCache | null = null;
 
@@ -120,6 +186,9 @@ export async function handleMcpRequest(
     );
   }
 
+  const limited = checkRateLimit(request, "mcp", 60);
+  if (limited) return limited;
+
   if (!verifyBearerApiKey(request, deps.apiKey)) {
     return jsonResponse(
       { error: "UNAUTHORIZED", message: "Valid Bearer MCP_API_KEY required." },
@@ -161,6 +230,8 @@ export async function handleAuthPushRequest(
       Allow: "POST, DELETE",
     });
   }
+  const limited = checkRateLimit(request, "auth_push", 20);
+  if (limited) return limited;
   if (!verifyBearerApiKey(request, deps.apiKey)) {
     return jsonResponse(
       { error: "UNAUTHORIZED", message: "Valid Bearer MCP_API_KEY required." },
@@ -354,6 +425,9 @@ export async function handleAuthLoginRequest(
     });
   }
 
+  const limited = checkRateLimit(request, "auth_login", 20);
+  if (limited) return limited;
+
   if (!verifyBearerApiKey(request, deps.apiKey)) {
     return jsonResponse(
       { error: "UNAUTHORIZED", message: "Valid Bearer MCP_API_KEY required." },
@@ -475,6 +549,8 @@ export async function handleMetadataRequest(
   if (request.method !== "GET") {
     return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405, { Allow: "GET" });
   }
+  const limited = checkRateLimit(request, "metadata", 60);
+  if (limited) return limited;
   const url = new URL(request.url);
   if (url.search && url.search.length > 0) {
     return jsonResponse(

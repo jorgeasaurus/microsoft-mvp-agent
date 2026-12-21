@@ -518,6 +518,23 @@ async function captureViaCdpPipe(
   }
 }
 
+export const DEVTOOLS_BROWSER_PATH_RE = /^\/devtools\/browser\/[A-Za-z0-9._-]+$/;
+
+export function parseDevToolsActivePort(contents: string): string | null {
+  const lines = contents.trim().split(/\r?\n/);
+  if (
+    lines.length >= 2 &&
+    /^\d{1,5}$/.test(lines[0]!) &&
+    DEVTOOLS_BROWSER_PATH_RE.test(lines[1]!)
+  ) {
+    const port = Number(lines[0]);
+    if (port >= 1 && port <= 65535) {
+      return `ws://127.0.0.1:${port}${lines[1]}`;
+    }
+  }
+  return null;
+}
+
 async function waitForDevToolsWsUrl(
   profileDir: string,
   child: ChildProcess,
@@ -538,17 +555,17 @@ async function waitForDevToolsWsUrl(
     // Primary: DevToolsActivePort file (works reliably on Windows GUI Edge/Chrome)
     try {
       if (fs.existsSync(portFile)) {
-        const lines = fs.readFileSync(portFile, "utf8").trim().split(/\r?\n/);
-        if (lines.length >= 2 && /^\d+$/.test(lines[0]!) && lines[1]!.startsWith("/")) {
-          return `ws://127.0.0.1:${lines[0]}${lines[1]}`;
-        }
+        const wsUrl = parseDevToolsActivePort(fs.readFileSync(portFile, "utf8"));
+        if (wsUrl) return wsUrl;
       }
     } catch {
       // File may still be written
     }
     // Secondary: stderr DevTools listening URL
     const joined = stderrChunks.join("");
-    const match = joined.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/[^\s]+)/);
+    const match = joined.match(
+      /DevTools listening on (ws:\/\/127\.0\.0\.1:\d{1,5}\/devtools\/browser\/[A-Za-z0-9._-]+)/
+    );
     if (match?.[1]) {
       return match[1];
     }

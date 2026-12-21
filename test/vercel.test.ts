@@ -27,6 +27,7 @@ import {
   handleMcpRequest,
   handleMetadataRequest,
   resetPublicMetadataCache,
+  resetRateLimits,
 } from "../dist/vercel/handlers.js";
 import { makeFakeJwt } from "./fake-tokens.ts";
 
@@ -421,10 +422,30 @@ describe("Vercel Landing Page, /api/metadata & Contract Parity", () => {
 
     // M9: /api/metadata rejects query strings (prevents CDN cache bypass)
     resetPublicMetadataCache();
+    resetRateLimits();
     const badMetaRes = await handleMetadataRequest(
       new Request("https://mvp.vercel.app/api/metadata?bust=123", { method: "GET" })
     );
     assert.equal(badMetaRes.status, 400);
+
+    // Rate limiting returns 429 + Retry-After after 20 requests/min on /api/auth/push
+    resetRateLimits();
+    let lastStatus = 0;
+    let retryAfter: string | null = null;
+    for (let i = 0; i < 21; i++) {
+      const r = await handleAuthPushRequest(
+        new Request("https://mvp.vercel.app/api/auth/push", {
+          method: "POST",
+          headers: { "x-vercel-forwarded-for": "203.0.113.42" },
+        }),
+        { store, apiKey: API_KEY }
+      );
+      lastStatus = r.status;
+      retryAfter = r.headers.get("retry-after");
+    }
+    assert.equal(lastStatus, 429);
+    assert.ok(Number(retryAfter) >= 1);
+    resetRateLimits();
   });
 
   it("serves public cached live SiteContent via handleMetadataRequest", async () => {
@@ -526,10 +547,27 @@ describe("Vercel Landing Page, /api/metadata & Contract Parity", () => {
 
     const vercelCfg = JSON.parse(
       fs.readFileSync(path.join(repoRoot, "vercel.json"), "utf8")
-    ) as { outputDirectory: string; rewrites: Array<{ source: string }> };
+    ) as {
+      outputDirectory: string;
+      rewrites: Array<{ source: string }>;
+      headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
+    };
     assert.equal(vercelCfg.outputDirectory, "public");
     assert.ok(vercelCfg.rewrites.some((r) => r.source === "/docs"));
     assert.ok(vercelCfg.rewrites.some((r) => r.source === "/mcp"));
     assert.ok(vercelCfg.rewrites.some((r) => r.source === "/login"));
+    const globalHeaders = vercelCfg.headers.find((h) => h.source === "/(.*)")?.headers ?? [];
+    assert.ok(globalHeaders.some((h) => h.key === "Content-Security-Policy"));
+    assert.ok(globalHeaders.some((h) => h.key === "Permissions-Policy"));
+    const loginHeaders = vercelCfg.headers.find((h) => h.source === "/login")?.headers ?? [];
+    assert.ok(
+      loginHeaders
+        .find((h) => h.key === "Content-Security-Policy")
+        ?.value.includes("default-src 'none'")
+    );
+    assert.equal(
+      loginHeaders.find((h) => h.key === "Referrer-Policy")?.value,
+      "no-referrer"
+    );
   });
 });
