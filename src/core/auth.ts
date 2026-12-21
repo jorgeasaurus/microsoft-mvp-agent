@@ -219,23 +219,224 @@ export function getAuthBrowserProfileDir(
   );
 }
 
-/**
- * Launches local Edge/Chrome with an ephemeral profile and --remote-debugging-pipe
- * (zero TCP port exposed, zero authorizeUrl/state in process argv), navigates via CDP,
- * and aborts the final redirect with Fetch.failRequest after capturing #code=...
- * BEFORE the MVP SPA runs history.replaceState.
- */
-export async function captureAuthCodeViaBrowserCdp(
-  pkce: PkceAuthRequest,
-  options?: { timeoutMs?: number; browserPath?: string }
-): Promise<string> {
-  const browserBin = options?.browserPath ?? findLocalChromiumBinary();
-  if (!browserBin) {
-    throw new Error(
-      "No local Edge/Chrome browser found for automatic redirect capture. Retry with --manual."
-    );
-  }
+const CDP_HANDSHAKE_TIMEOUT_MS = 12_000;
 
+export type CdpTransportMode = "pipe" | "port";
+
+/**
+ * On POSIX (macOS/Linux), Chromium supports --remote-debugging-pipe over stdio fds 3 & 4
+ * (zero TCP port). On Windows, Win32 GUI binaries (msedge.exe/chrome.exe) do not inherit
+ * Node's extra stdio pipes reliably, so use --remote-debugging-port=0 with DevToolsActivePort.
+ */
+export function selectCdpTransport(
+  platform: NodeJS.Platform = process.platform
+): CdpTransportMode {
+  return platform === "win32" ? "port" : "pipe";
+}
+
+function removeProfileDirBestEffort(profileDir: string): void {
+  try {
+    fs.rmSync(profileDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  } catch {
+    // Best-effort cleanup; Windows/Edge subprocesses may briefly hold file locks
+  }
+}
+
+interface CdpChannel {
+  send(payload: Record<string, unknown>): void;
+  onMessage(handler: (msg: Record<string, unknown>) => void): void;
+  close(): void;
+}
+
+function runCdpAuthSession(
+  channel: CdpChannel,
+  child: ChildProcess,
+  pkce: PkceAuthRequest,
+  timeoutMs: number
+): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    let settled = false;
+    let attached = false;
+    let pollTimer: NodeJS.Timeout | null = null;
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(loginTimer);
+      clearTimeout(handshakeTimer);
+      if (pollTimer) clearTimeout(pollTimer);
+      fn();
+    };
+
+    const loginTimer = setTimeout(() => {
+      finish(() =>
+        reject(new Error("Timed out waiting for interactive Microsoft login."))
+      );
+    }, timeoutMs);
+
+    const handshakeTimer = setTimeout(() => {
+      if (!attached) {
+        finish(() =>
+          reject(
+            new Error(
+              "Timed out connecting to Chromium DevTools target (browser did not respond to CDP)."
+            )
+          )
+        );
+      }
+    }, Math.min(timeoutMs, CDP_HANDSHAKE_TIMEOUT_MS));
+
+    let nextId = 1;
+    let pageSessionId: string | null = null;
+    const pendingCalls = new Map<number, (result: Record<string, unknown>) => void>();
+
+    const sendCdp = (
+      method: string,
+      params: Record<string, unknown> = {},
+      sessionId?: string,
+      onResult?: (result: Record<string, unknown>) => void
+    ) => {
+      if (settled) return;
+      const id = nextId++;
+      if (onResult) pendingCalls.set(id, onResult);
+      const payload: Record<string, unknown> = { id, method, params };
+      if (sessionId) payload.sessionId = sessionId;
+      try {
+        channel.send(payload);
+      } catch {
+        // ignore transport errors during teardown
+      }
+    };
+
+    const maybeCapture = (url: string | undefined): boolean => {
+      if (
+        url &&
+        url.startsWith(pkce.redirectUri) &&
+        (url.includes("#code=") || url.includes("#error="))
+      ) {
+        finish(() => resolve(url));
+        return true;
+      }
+      return false;
+    };
+
+    const pollForPageTarget = () => {
+      if (settled || attached) return;
+      sendCdp("Target.getTargets", {}, undefined, (res) => {
+        if (settled || attached) return;
+        const infos = (res.targetInfos ?? []) as Array<{
+          targetId?: string;
+          type?: string;
+        }>;
+        const page = infos.find((t) => t.type === "page" && t.targetId);
+        if (!page?.targetId) {
+          return;
+        }
+        attached = true;
+        clearTimeout(handshakeTimer);
+        if (pollTimer) clearTimeout(pollTimer);
+        sendCdp(
+          "Target.attachToTarget",
+          { targetId: page.targetId, flatten: true },
+          undefined,
+          (attachRes) => {
+            const sid = attachRes.sessionId;
+            if (typeof sid !== "string") {
+              finish(() =>
+                reject(new Error("Failed to attach to Chromium page target."))
+              );
+              return;
+            }
+            pageSessionId = sid;
+            sendCdp("Network.enable", {}, sid);
+            sendCdp("Page.enable", {}, sid);
+            sendCdp(
+              "Fetch.enable",
+              { patterns: [{ urlPattern: `${pkce.redirectUri}*` }] },
+              sid,
+              () => {
+                sendCdp("Page.navigate", { url: pkce.authorizeUrl }, sid);
+              }
+            );
+          }
+        );
+      });
+      pollTimer = setTimeout(pollForPageTarget, 250);
+    };
+
+    channel.onMessage((msg) => {
+      if (typeof msg.id === "number" && pendingCalls.has(msg.id)) {
+        const cb = pendingCalls.get(msg.id)!;
+        pendingCalls.delete(msg.id);
+        cb((msg.result as Record<string, unknown>) ?? {});
+        return;
+      }
+      if (msg.method === "Fetch.requestPaused") {
+        const params = msg.params as Record<string, unknown> | undefined;
+        const req = params?.request as { url?: string } | undefined;
+        const requestId = params?.requestId;
+        const sid =
+          (typeof msg.sessionId === "string" ? msg.sessionId : undefined) ??
+          pageSessionId ??
+          undefined;
+        const hit = maybeCapture(req?.url);
+        if (typeof requestId === "string") {
+          if (hit) {
+            sendCdp(
+              "Fetch.failRequest",
+              { requestId, errorReason: "Aborted" },
+              sid
+            );
+          } else {
+            sendCdp("Fetch.continueRequest", { requestId }, sid);
+          }
+        }
+      } else if (msg.method === "Network.requestWillBeSent") {
+        const params = msg.params as Record<string, unknown> | undefined;
+        const req = params?.request as { url?: string } | undefined;
+        const redirectResp = params?.redirectResponse as
+          | { headers?: Record<string, string> }
+          | undefined;
+        maybeCapture(req?.url);
+        maybeCapture(
+          redirectResp?.headers?.location ?? redirectResp?.headers?.Location
+        );
+      } else if (msg.method === "Page.frameNavigated") {
+        const params = msg.params as Record<string, unknown> | undefined;
+        const frame = params?.frame as
+          | { url?: string; urlFragment?: string }
+          | undefined;
+        if (frame?.url) {
+          maybeCapture(frame.url + (frame.urlFragment ?? ""));
+        }
+      }
+    });
+
+    child.once("error", () => {
+      finish(() =>
+        reject(new Error("Failed to launch Chromium browser for login."))
+      );
+    });
+    child.once("exit", () => {
+      finish(() =>
+        reject(new Error("Browser window closed before login completed."))
+      );
+    });
+
+    pollForPageTarget();
+  });
+}
+
+async function captureViaCdpPipe(
+  browserBin: string,
+  pkce: PkceAuthRequest,
+  timeoutMs: number
+): Promise<string> {
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "mvp-auth-profile-"));
   const child = spawn(
     browserBin,
@@ -244,6 +445,7 @@ export async function captureAuthCodeViaBrowserCdp(
       `--user-data-dir=${profileDir}`,
       "--no-first-run",
       "--no-default-browser-check",
+      "--disable-features=msEdgeFirstRunExperience",
       "about:blank",
     ],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }
@@ -252,184 +454,208 @@ export async function captureAuthCodeViaBrowserCdp(
   const writePipe = child.stdio[3] as Writable | null;
   const readPipe = child.stdio[4] as Readable | null;
   if (!writePipe || !readPipe) {
-    child.kill("SIGTERM");
-    fs.rmSync(profileDir, { recursive: true, force: true });
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // ignore
+    }
+    removeProfileDirBestEffort(profileDir);
     throw new Error("Failed to open Chromium DevTools pipe.");
   }
 
-  const timeoutMs = options?.timeoutMs ?? 180_000;
+  let onMsg: ((msg: Record<string, unknown>) => void) | null = null;
+  let buffer = "";
+  readPipe.on("data", (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    let idx: number;
+    while ((idx = buffer.indexOf("\0")) !== -1) {
+      const raw = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 1);
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        onMsg?.(parsed);
+      } catch {
+        // Ignore malformed CDP frames
+      }
+    }
+  });
+
+  const channel: CdpChannel = {
+    send(payload) {
+      if (!writePipe.destroyed) {
+        writePipe.write(`${JSON.stringify(payload)}\0`);
+      }
+    },
+    onMessage(handler) {
+      onMsg = handler;
+    },
+    close() {
+      try {
+        if (!writePipe.destroyed) {
+          writePipe.write(`${JSON.stringify({ id: 999999, method: "Browser.close" })}\0`);
+          writePipe.end();
+        }
+      } catch {
+        // ignore
+      }
+    },
+  };
 
   try {
-    const capturedUrl = await new Promise<string>((resolve, reject) => {
-      let settled = false;
-      const finish = (fn: () => void) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        fn();
-      };
+    const capturedUrl = await runCdpAuthSession(channel, child, pkce, timeoutMs);
+    const { code } = parseRedirectFragment(capturedUrl, pkce.state);
+    return code;
+  } finally {
+    channel.close();
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // ignore
+    }
+    await new Promise((r) => setTimeout(r, 250));
+    removeProfileDirBestEffort(profileDir);
+  }
+}
 
+async function waitForDevToolsWsUrl(
+  profileDir: string,
+  child: ChildProcess,
+  stderrChunks: string[],
+  timeoutMs: number
+): Promise<string> {
+  const portFile = path.join(profileDir, "DevToolsActivePort");
+  const deadline = Date.now() + timeoutMs;
+  let exited = false;
+  child.once("exit", () => {
+    exited = true;
+  });
+
+  while (Date.now() < deadline) {
+    if (exited) {
+      throw new Error("Browser exited before DevTools endpoint became ready.");
+    }
+    // Primary: DevToolsActivePort file (works reliably on Windows GUI Edge/Chrome)
+    try {
+      if (fs.existsSync(portFile)) {
+        const lines = fs.readFileSync(portFile, "utf8").trim().split(/\r?\n/);
+        if (lines.length >= 2 && /^\d+$/.test(lines[0]!) && lines[1]!.startsWith("/")) {
+          return `ws://127.0.0.1:${lines[0]}${lines[1]}`;
+        }
+      }
+    } catch {
+      // File may still be written
+    }
+    // Secondary: stderr DevTools listening URL
+    const joined = stderrChunks.join("");
+    const match = joined.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/[^\s]+)/);
+    if (match?.[1]) {
+      return match[1];
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(
+    "Timed out waiting for Chromium DevToolsActivePort (ensure no enterprise policy blocks remote debugging)."
+  );
+}
+
+async function captureViaCdpPort(
+  browserBin: string,
+  pkce: PkceAuthRequest,
+  timeoutMs: number
+): Promise<string> {
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "mvp-auth-profile-"));
+  const child = spawn(
+    browserBin,
+    [
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profileDir}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-features=msEdgeFirstRunExperience",
+      "about:blank",
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] }
+  );
+
+  const stderrChunks: string[] = [];
+  child.stderr?.on("data", (d: Buffer) => {
+    if (stderrChunks.length < 32) stderrChunks.push(d.toString("utf8"));
+  });
+
+  let ws: WebSocket | null = null;
+  try {
+    const wsUrl = await waitForDevToolsWsUrl(
+      profileDir,
+      child,
+      stderrChunks,
+      Math.min(timeoutMs, CDP_HANDSHAKE_TIMEOUT_MS)
+    );
+
+    ws = await new Promise<WebSocket>((resolve, reject) => {
+      const socket = new WebSocket(wsUrl);
       const timer = setTimeout(() => {
-        finish(() =>
-          reject(new Error("Timed out waiting for interactive Microsoft login."))
-        );
-      }, timeoutMs);
-
-      let nextId = 1;
-      let pageSessionId: string | null = null;
-      const pendingCalls = new Map<number, (result: Record<string, unknown>) => void>();
-
-      const sendCdp = (
-        method: string,
-        params: Record<string, unknown> = {},
-        sessionId?: string,
-        onResult?: (result: Record<string, unknown>) => void
-      ) => {
-        if (settled || writePipe.destroyed) return;
-        const id = nextId++;
-        if (onResult) pendingCalls.set(id, onResult);
-        const payload: Record<string, unknown> = { id, method, params };
-        if (sessionId) payload.sessionId = sessionId;
         try {
-          writePipe.write(`${JSON.stringify(payload)}\0`);
+          socket.close();
         } catch {
-          // ignore pipe errors on teardown
+          // ignore
         }
-      };
-
-      const maybeCapture = (url: string | undefined): boolean => {
-        if (
-          url &&
-          url.startsWith(pkce.redirectUri) &&
-          (url.includes("#code=") || url.includes("#error="))
-        ) {
-          finish(() => resolve(url));
-          return true;
-        }
-        return false;
-      };
-
-      const attachToPageTarget = () => {
-        sendCdp("Target.getTargets", {}, undefined, (res) => {
-          const infos = (res.targetInfos ?? []) as Array<{
-            targetId?: string;
-            type?: string;
-          }>;
-          const page = infos.find((t) => t.type === "page" && t.targetId);
-          if (!page?.targetId) {
-            if (!settled) setTimeout(attachToPageTarget, 200);
-            return;
-          }
-          sendCdp(
-            "Target.attachToTarget",
-            { targetId: page.targetId, flatten: true },
-            undefined,
-            (attachRes) => {
-              const sid = attachRes.sessionId;
-              if (typeof sid !== "string") {
-                finish(() => reject(new Error("Failed to attach to Chromium page target.")));
-                return;
-              }
-              pageSessionId = sid;
-              sendCdp("Network.enable", {}, sid);
-              sendCdp("Page.enable", {}, sid);
-              sendCdp(
-                "Fetch.enable",
-                { patterns: [{ urlPattern: `${pkce.redirectUri}*` }] },
-                sid,
-                () => {
-                  sendCdp("Page.navigate", { url: pkce.authorizeUrl }, sid);
-                }
-              );
-            }
-          );
-        });
-      };
-
-      let buffer = "";
-      readPipe.on("data", (chunk: Buffer) => {
-        buffer += chunk.toString("utf8");
-        let idx: number;
-        while ((idx = buffer.indexOf("\0")) !== -1) {
-          const raw = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 1);
-          if (!raw) continue;
-          try {
-            const msg = JSON.parse(raw) as {
-              id?: number;
-              result?: Record<string, unknown>;
-              method?: string;
-              params?: Record<string, unknown>;
-              sessionId?: string;
-            };
-            if (typeof msg.id === "number" && pendingCalls.has(msg.id)) {
-              const cb = pendingCalls.get(msg.id)!;
-              pendingCalls.delete(msg.id);
-              cb(msg.result ?? {});
-              continue;
-            }
-            if (msg.method === "Fetch.requestPaused") {
-              const req = msg.params?.request as { url?: string } | undefined;
-              const requestId = msg.params?.requestId;
-              const sid = msg.sessionId ?? pageSessionId ?? undefined;
-              const hit = maybeCapture(req?.url);
-              if (typeof requestId === "string") {
-                if (hit) {
-                  sendCdp(
-                    "Fetch.failRequest",
-                    { requestId, errorReason: "Aborted" },
-                    sid
-                  );
-                } else {
-                  sendCdp("Fetch.continueRequest", { requestId }, sid);
-                }
-              }
-            } else if (msg.method === "Network.requestWillBeSent") {
-              const req = msg.params?.request as { url?: string } | undefined;
-              const redirectResp = msg.params?.redirectResponse as
-                | { headers?: Record<string, string> }
-                | undefined;
-              maybeCapture(req?.url);
-              maybeCapture(
-                redirectResp?.headers?.location ??
-                  redirectResp?.headers?.Location
-              );
-            } else if (msg.method === "Page.frameNavigated") {
-              const frame = msg.params?.frame as
-                | { url?: string; urlFragment?: string }
-                | undefined;
-              if (frame?.url) {
-                maybeCapture(frame.url + (frame.urlFragment ?? ""));
-              }
-            }
-          } catch {
-            // Ignore malformed CDP frames
-          }
-        }
+        reject(new Error("Timed out opening Chromium DevTools WebSocket."));
+      }, 5000);
+      socket.addEventListener("open", () => {
+        clearTimeout(timer);
+        resolve(socket);
       });
-
-      child.once("error", () => {
-        finish(() =>
-          reject(new Error("Failed to launch Chromium browser for login."))
-        );
+      socket.addEventListener("error", () => {
+        clearTimeout(timer);
+        reject(new Error("Failed to connect to Chromium DevTools WebSocket."));
       });
-      child.once("exit", () => {
-        finish(() =>
-          reject(new Error("Browser window closed before login completed."))
-        );
-      });
-
-      attachToPageTarget();
     });
 
+    const activeWs = ws;
+    let onMsg: ((msg: Record<string, unknown>) => void) | null = null;
+    activeWs.addEventListener("message", (event) => {
+      try {
+        const parsed = JSON.parse(String(event.data)) as Record<string, unknown>;
+        onMsg?.(parsed);
+      } catch {
+        // Ignore malformed CDP frames
+      }
+    });
+    activeWs.addEventListener("error", () => {
+      // Handled via child exit / timeout; avoid unhandled error event during teardown
+    });
+
+    const channel: CdpChannel = {
+      send(payload) {
+        if (activeWs.readyState === WebSocket.OPEN) {
+          activeWs.send(JSON.stringify(payload));
+        }
+      },
+      onMessage(handler) {
+        onMsg = handler;
+      },
+      close() {
+        try {
+          if (activeWs.readyState === WebSocket.OPEN) {
+            activeWs.send(JSON.stringify({ id: 999999, method: "Browser.close" }));
+          }
+          activeWs.close();
+        } catch {
+          // ignore
+        }
+      },
+    };
+
+    const capturedUrl = await runCdpAuthSession(channel, child, pkce, timeoutMs);
     const { code } = parseRedirectFragment(capturedUrl, pkce.state);
     return code;
   } finally {
     try {
-      if (!writePipe.destroyed) {
-        writePipe.write(`${JSON.stringify({ id: 999999, method: "Browser.close" })}\0`);
-        writePipe.end();
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ id: 999999, method: "Browser.close" }));
       }
+      ws?.close();
     } catch {
       // ignore
     }
@@ -438,11 +664,49 @@ export async function captureAuthCodeViaBrowserCdp(
     } catch {
       // ignore
     }
-    try {
-      fs.rmSync(profileDir, { recursive: true, force: true });
-    } catch {
-      // ignore best-effort cleanup
+    await new Promise((r) => setTimeout(r, 300));
+    removeProfileDirBestEffort(profileDir);
+  }
+}
+
+/**
+ * Launches local Edge/Chrome with an ephemeral profile (zero authorizeUrl/state
+ * in process argv), navigates via CDP, and aborts the final redirect with
+ * Fetch.failRequest after capturing #code=... BEFORE the MVP SPA runs
+ * history.replaceState.
+ *
+ * Uses --remote-debugging-pipe on macOS/Linux (falling back to --remote-debugging-port=0),
+ * and --remote-debugging-port=0 + DevToolsActivePort directly on Windows.
+ */
+export async function captureAuthCodeViaBrowserCdp(
+  pkce: PkceAuthRequest,
+  options?: { timeoutMs?: number; browserPath?: string; platform?: NodeJS.Platform }
+): Promise<string> {
+  const browserBin = options?.browserPath ?? findLocalChromiumBinary();
+  if (!browserBin) {
+    throw new Error(
+      "No local Edge/Chrome browser found for automatic redirect capture. Retry with --manual."
+    );
+  }
+
+  const timeoutMs = options?.timeoutMs ?? 180_000;
+  const transport = selectCdpTransport(options?.platform);
+  if (transport === "port") {
+    return captureViaCdpPort(browserBin, pkce, timeoutMs);
+  }
+  try {
+    return await captureViaCdpPipe(browserBin, pkce, timeoutMs);
+  } catch (pipeErr) {
+    const msg = pipeErr instanceof Error ? pipeErr.message : String(pipeErr);
+    // Only fall back to port transport if the pipe handshake itself failed
+    if (
+      msg.includes("DevTools pipe") ||
+      msg.includes("did not respond to CDP") ||
+      msg.includes("Failed to attach")
+    ) {
+      return captureViaCdpPort(browserBin, pkce, timeoutMs);
     }
+    throw pipeErr;
   }
 }
 

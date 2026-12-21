@@ -151,7 +151,8 @@ export class MacOsKeychainStore implements SessionStore {
 export type ExecPowerShellFn = (args: string[], input?: string) => string;
 
 function defaultExecPowerShell(args: string[], input?: string): string {
-  const binaries = ["pwsh.exe", "powershell.exe"];
+  // Prefer Windows PowerShell 5.1 (guaranteed built-in System.Security DPAPI), then pwsh 7+
+  const binaries = ["powershell.exe", "pwsh.exe"];
   let lastErr: unknown;
   for (const bin of binaries) {
     try {
@@ -203,22 +204,25 @@ export class WindowsDpapiSessionStore implements SessionStore {
     try {
       const protectedB64 = fs.readFileSync(this.filePath, "utf8").trim();
       if (!protectedB64) return null;
+      // Exchange pure ASCII base64 over stdin/stdout so piped PowerShell never
+      // touches [Console]::InputEncoding (which throws on redirected handles).
       const script = [
         "$ErrorActionPreference = 'Stop'",
-        "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)",
-        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
         "Add-Type -AssemblyName System.Security",
         "$b64 = [Console]::In.ReadToEnd().Trim()",
         "$bytes = [Convert]::FromBase64String($b64)",
         "$plain = [System.Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
-        "[Console]::Out.Write([System.Text.Encoding]::UTF8.GetString($plain))",
+        "[Console]::Out.Write([Convert]::ToBase64String($plain))",
       ].join("; ");
-      const raw = this.execPs(
+      const rawOut = this.execPs(
         ["-NoProfile", "-NonInteractive", "-Command", script],
         protectedB64
       ).trim();
-      if (!raw) return null;
-      return JSON.parse(raw) as StoredSession;
+      if (!rawOut) return null;
+      const jsonText = rawOut.startsWith("{")
+        ? rawOut
+        : Buffer.from(rawOut, "base64").toString("utf8");
+      return JSON.parse(jsonText) as StoredSession;
     } catch {
       throw new Error(
         "Failed to decrypt Windows DPAPI MVP session (file corrupted or created by another Windows user). Run `mvp auth login`."
@@ -229,19 +233,19 @@ export class WindowsDpapiSessionStore implements SessionStore {
   save(session: StoredSession): void {
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-      const payload = JSON.stringify(session);
+      const payloadB64 = Buffer.from(JSON.stringify(session), "utf8").toString(
+        "base64"
+      );
       const script = [
         "$ErrorActionPreference = 'Stop'",
-        "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)",
-        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
         "Add-Type -AssemblyName System.Security",
-        "$plain = [System.Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd())",
+        "$plain = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())",
         "$protected = [System.Security.Cryptography.ProtectedData]::Protect($plain, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
         "[Console]::Out.Write([Convert]::ToBase64String($protected))",
       ].join("; ");
       const protectedB64 = this.execPs(
         ["-NoProfile", "-NonInteractive", "-Command", script],
-        payload
+        payloadB64
       ).trim();
       fs.writeFileSync(this.filePath, protectedB64, {
         encoding: "utf8",

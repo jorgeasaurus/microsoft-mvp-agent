@@ -37,7 +37,7 @@ export const ActivityDraftSchema = z
     isCurrent: z.boolean().optional(),
     url: z.string().optional(),
     technologyFocusArea: z.string().min(1),
-    additionalTechnologyAreas: z.array(z.string()).max(2).optional().default([]),
+    additionalTechnologyAreas: z.array(z.string()).max(2).optional(),
     targetAudience: z.array(z.string()).min(1),
     role: z.string().optional(),
     quantity: z.number().int().min(1).optional(),
@@ -287,7 +287,7 @@ function validateDomainRules(
     });
   }
 
-  for (const extra of data.additionalTechnologyAreas) {
+  for (const extra of data.additionalTechnologyAreas ?? []) {
     if (extra === data.technologyFocusArea) {
       issues.push({
         field: "additionalTechnologyAreas",
@@ -518,7 +518,7 @@ export function validateAndSerializeActivity(
     url: data.url ?? "",
     imageUrl: data.imageUrl ?? "",
     technologyFocusArea: data.technologyFocusArea,
-    additionalTechnologyAreas: data.additionalTechnologyAreas,
+    additionalTechnologyAreas: data.additionalTechnologyAreas ?? [],
     targetAudience: data.targetAudience,
     role: domain.resolvedRole,
     quantity: data.quantity ?? 1,

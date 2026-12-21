@@ -10,6 +10,7 @@ import {
   findLocalChromiumBinary,
   getAuthBrowserProfileDir,
   openUrlInDefaultBrowser,
+  selectCdpTransport,
 } from "../dist/core/auth.js";
 import { SPA_REFRESH_TOKEN_MAX_LIFETIME_MS } from "../dist/core/constants.js";
 import {
@@ -107,7 +108,7 @@ describe("Cross-Platform (Windows, macOS, Linux) Support", () => {
     );
   });
 
-  it("WindowsDpapiSessionStore passes secrets strictly via UTF-8 stdin and throws on corrupt decrypt", () => {
+  it("WindowsDpapiSessionStore passes pure-ASCII base64 over stdin/stdout (no Console handle encoding crash) and throws on corrupt decrypt", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mvp-dpapi-test-"));
     const dpapiFile = path.join(tmpDir, "session.dpapi");
     const calls: Array<{ args: string[]; input?: string }> = [];
@@ -115,16 +116,19 @@ describe("Cross-Platform (Windows, macOS, Linux) Support", () => {
     const mockExecPs = (args: string[], input?: string): string => {
       calls.push({ args, input });
       const cmd = args.join(" ");
+      // Must NOT touch [Console]::InputEncoding (throws 'The handle is invalid' on redirected pipes)
+      assert.ok(!cmd.includes("InputEncoding"));
+      assert.ok(!cmd.includes("OutputEncoding"));
       if (cmd.includes("ProtectedData]::Protect")) {
         assert.ok(!cmd.includes("1.AXoA_platform_secret"));
-        assert.ok(cmd.includes("UTF8Encoding"));
         assert.ok(cmd.includes("DataProtectionScope]::CurrentUser"));
-        return Buffer.from(`DPAPI:${input ?? ""}`, "utf8").toString("base64");
+        const plainBytes = Buffer.from(input ?? "", "base64");
+        return Buffer.concat([Buffer.from("DPAPI:"), plainBytes]).toString("base64");
       }
       if (cmd.includes("ProtectedData]::Unprotect")) {
-        const decoded = Buffer.from(input ?? "", "base64").toString("utf8");
-        assert.ok(decoded.startsWith("DPAPI:"));
-        return decoded.slice("DPAPI:".length);
+        const decoded = Buffer.from(input ?? "", "base64");
+        assert.ok(decoded.subarray(0, 6).toString("utf8") === "DPAPI:");
+        return decoded.subarray(6).toString("base64");
       }
       throw new Error(`Unexpected PowerShell command: ${cmd}`);
     };
@@ -200,6 +204,12 @@ describe("Cross-Platform (Windows, macOS, Linux) Support", () => {
         return fakeChild;
       });
     });
+  });
+
+  it("selects port-based CDP on Windows and pipe-based CDP on macOS/Linux", () => {
+    assert.equal(selectCdpTransport("win32"), "port");
+    assert.equal(selectCdpTransport("darwin"), "pipe");
+    assert.equal(selectCdpTransport("linux"), "pipe");
   });
 
   it("discovers Windows Edge/Chrome paths and uses LOCALAPPDATA for browser auth profile", () => {
