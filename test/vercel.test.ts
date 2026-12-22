@@ -478,23 +478,30 @@ describe("Vercel Landing Page, /api/metadata & Contract Parity", () => {
     // Simple Get Started landing page links to /docs and GitHub
     assert.ok(html.includes('id="bg-canvas"'));
     assert.ok(html.includes('id="get-started"'));
+    assert.ok(html.includes('id="setup-picker"'));
     assert.ok(html.includes('href="/docs"'));
+    assert.ok(html.includes('href="/docs#self-hosting"'));
     assert.ok(html.includes("https://github.com/jorgeasaurus/microsoft-mvp-agent"));
     assert.ok(html.includes('rel="alternate" type="text/plain" href="/llms.txt"'));
-    assert.ok(html.includes('data-set-mode="agent"'));
+    assert.ok(html.includes('data-value="agent"'));
+    assert.ok(!html.includes('href="/login"'), "Home page should keep /login in /docs#self-hosting");
     assert.ok(!html.includes('id="playground"'));
 
-    // Technical stub /docs hosts the playground and contracts
+    // Technical stub /docs hosts the playground, contracts, and self-hosting anchor
     assert.ok(docsHtml.includes('id="playground"'));
     assert.ok(docsHtml.includes('id="contracts"'));
+    assert.ok(docsHtml.includes('data-hash="self-hosting"'));
     assert.ok(docsHtml.includes("https://github.com/jorgeasaurus/microsoft-mvp-agent"));
 
     // Vercel Web Analytics script on both public pages (omitted on /login)
     assert.ok(html.includes('/_vercel/insights/script.js'));
     assert.ok(docsHtml.includes('/_vercel/insights/script.js'));
 
-    // Verify JS parses cleanly
+    // Verify JS parses cleanly on all scripts
     assert.doesNotThrow(() => new Function(bayerJs));
+    const homeScript = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(homeScript?.[1]);
+    assert.doesNotThrow(() => new Function(homeScript[1]!));
     const docsScript = docsHtml.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(docsScript?.[1]);
     assert.doesNotThrow(() => new Function(docsScript[1]!));

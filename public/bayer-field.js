@@ -458,21 +458,37 @@
     });
   });
 
-  document.querySelectorAll(".code-wrap").forEach((wrap) => {
-    const btn = wrap.querySelector(".copy-btn");
-    const pre = wrap.querySelector("pre");
-    if (!btn || !pre) return;
-    btn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(pre.innerText.trim());
-        const prev = btn.textContent;
-        btn.textContent = "Copied";
-        setTimeout(() => {
-          btn.textContent = prev;
-        }, 1400);
-      } catch {
-        btn.textContent = "Select & Copy";
-      }
-    });
+  function activateTabFromHash() {
+    const hash = window.location.hash.replace(/^#/, "");
+    if (!hash) return;
+    const panel = document.querySelector(
+      '.tab-panel[id="' + CSS.escape(hash) + '"], .tab-panel[data-hash="' + CSS.escape(hash) + '"]'
+    );
+    if (!panel || !panel.id) return;
+    const btn = document.querySelector('[role="tab"][data-target="' + CSS.escape(panel.id) + '"]');
+    if (btn) {
+      btn.click();
+      const sheet = panel.closest(".sheet") || panel;
+      sheet.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+  activateTabFromHash();
+  window.addEventListener("hashchange", activateTabFromHash);
+
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".copy-btn");
+    if (!btn) return;
+    const wrap = btn.closest(".code-wrap");
+    const pre = wrap ? wrap.querySelector("pre") : null;
+    if (!pre) return;
+    try {
+      await navigator.clipboard.writeText(pre.innerText.trim());
+      btn.textContent = "Copied";
+      setTimeout(() => {
+        btn.textContent = "Copy";
+      }, 1400);
+    } catch {
+      btn.textContent = "Select & Copy";
+    }
   });
 })();
