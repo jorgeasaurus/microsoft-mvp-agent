@@ -251,7 +251,11 @@ await cdp("Page.navigate", { url: `http://127.0.0.1:${httpPort}/docs#self-hostin
 await new Promise((r) => setTimeout(r, 500));
 
 const docsPerf = await evalJs(`(() => {
+  // Capture deep-link activation and viewport state BEFORE clicking any tabs
+  const selfHostingHashActivated = document.getElementById("ex-vercel").classList.contains("active");
   const selfHostRect = document.getElementById("self-hosting").getBoundingClientRect();
+  const selfHostingInViewport =
+    selfHostRect.height > 0 && selfHostRect.top >= 0 && selfHostRect.top < window.innerHeight;
   // Verify manual tab switch is NOT reverted by __reanchorHash()
   document.querySelector('[data-target="ex-plan"]').click();
   const reanchorAfterTabSwitch = window.__reanchorHash();
@@ -262,8 +266,8 @@ const docsPerf = await evalJs(`(() => {
     docsDesktopOverflowPx: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
     hydratedToolsCount: document.querySelectorAll("#mcp-tools-tbody tr").length,
     hydratedTypesCount: document.querySelectorAll("#pg-type option").length,
-    selfHostingHashActivated: document.getElementById("ex-vercel").classList.contains("active"),
-    selfHostingInViewport: selfHostRect.top >= 0 && selfHostRect.top < window.innerHeight,
+    selfHostingHashActivated,
+    selfHostingInViewport,
     tabPreservedAfterReanchor: tabPreserved
   };
 })()`);

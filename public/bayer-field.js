@@ -463,12 +463,13 @@
 
   let userScrolledAway = false;
   let expectedScrollY = null;
-  let isProgrammaticScroll = false;
+  let isHydrating = false;
+  let hydrationDone = false;
 
   window.addEventListener(
     "scroll",
     () => {
-      if (isProgrammaticScroll || expectedScrollY === null) return;
+      if (isHydrating || hydrationDone || expectedScrollY === null) return;
       if (Math.abs(window.scrollY - expectedScrollY) > 4) {
         userScrolledAway = true;
       }
@@ -490,14 +491,9 @@
   function scrollToTarget(panel, behavior) {
     const sheet = panel.closest(".sheet") || panel;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const resolvedBehavior = reduced ? "instant" : behavior;
-    isProgrammaticScroll = true;
+    const resolvedBehavior = reduced || !hydrationDone ? "instant" : behavior;
     sheet.scrollIntoView({ behavior: resolvedBehavior, block: "start" });
     expectedScrollY = resolvedBehavior === "instant" ? window.scrollY : null;
-    requestAnimationFrame(() => {
-      if (resolvedBehavior === "instant") expectedScrollY = window.scrollY;
-      isProgrammaticScroll = false;
-    });
   }
 
   function activateTabFromHash(opts) {
@@ -516,6 +512,24 @@
     return true;
   }
 
+  window.__withHashHydration = function (renderFn) {
+    isHydrating = true;
+    try {
+      renderFn();
+      if (!userScrolledAway && !userSelectedTab) {
+        const target = findHashTarget();
+        if (target && target.panel.classList.contains("active")) {
+          scrollToTarget(target.panel, "instant");
+        }
+      }
+    } finally {
+      hydrationDone = true;
+      requestAnimationFrame(() => {
+        isHydrating = false;
+      });
+    }
+  };
+
   window.__reanchorHash = function () {
     if (userScrolledAway || userSelectedTab) return false;
     const target = findHashTarget();
@@ -528,7 +542,7 @@
   window.addEventListener("hashchange", () => {
     userScrolledAway = false;
     userSelectedTab = false;
-    activateTabFromHash({ behavior: "smooth" });
+    activateTabFromHash({ behavior: hydrationDone ? "smooth" : "instant" });
   });
 
   document.addEventListener("click", async (e) => {

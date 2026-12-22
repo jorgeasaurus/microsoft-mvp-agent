@@ -759,14 +759,13 @@ claude mcp add --transport http microsoft-mvp https://&lt;your-app&gt;.vercel.ap
         .then((r) => r.json())
         .then((data) => {
           siteData = data;
-          renderContracts(data);
-          populateSelects(data);
-          renderPlayground();
-          if (window.location.hash && window.__reanchorHash) {
-            requestAnimationFrame(() => {
-              window.__reanchorHash();
-            });
-          }
+          const hydrate = () => {
+            renderContracts(data);
+            populateSelects(data);
+            renderPlayground();
+          };
+          if (window.__withHashHydration) window.__withHashHydration(hydrate);
+          else hydrate();
         })
         .catch(() => {
           statusEl.className = "status-banner status-err";
