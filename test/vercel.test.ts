@@ -483,6 +483,8 @@ describe("Vercel Landing Page, /api/metadata & Contract Parity", () => {
     assert.ok(html.includes('href="/docs#self-hosting"'));
     assert.ok(html.includes("https://github.com/jorgeasaurus/microsoft-mvp-agent"));
     assert.ok(html.includes('rel="alternate" type="text/plain" href="/llms.txt"'));
+    assert.ok(html.includes('data-value="grok"'));
+    assert.ok(html.includes('grok mcp add microsoft-mvp -- node'));
     assert.ok(html.includes('data-value="agent"'));
     assert.ok(!html.includes('href="/login"'), "Home page should keep /login in /docs#self-hosting");
     assert.ok(!html.includes('id="playground"'));

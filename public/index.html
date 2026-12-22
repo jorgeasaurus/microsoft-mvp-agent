@@ -165,6 +165,7 @@
             <div class="picker-options" role="group" aria-label="Setup method" data-picker="client">
               <button class="picker-btn" type="button" data-value="claude" aria-pressed="true">Claude Code</button>
               <button class="picker-btn" type="button" data-value="codex" aria-pressed="false">Codex</button>
+              <button class="picker-btn" type="button" data-value="grok" aria-pressed="false">Grok</button>
               <button class="picker-btn" type="button" data-value="all" aria-pressed="false">All Agents</button>
               <button class="picker-btn" type="button" data-value="agent" aria-pressed="false">Let Agent Install</button>
               <button class="picker-btn" type="button" data-value="cli" aria-pressed="false">Terminal only</button>
@@ -372,12 +373,18 @@ claude mcp add -s user microsoft-mvp -- node "$PWD\dist\mcp\server.js"</pre>
           s2Code.textContent = isWin
             ? '$d = "$env:USERPROFILE\\.codex\\skills"; mkdir $d -Force | Out-Null\nNew-Item -ItemType Junction -Force "$d\\microsoft-mvp" -Target "$PWD\\skills\\microsoft-mvp" | Out-Null\ncodex mcp add microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"'
             : 'mkdir -p ~/.codex/skills\nln -sfn "$PWD/skills/microsoft-mvp" ~/.codex/skills/microsoft-mvp\ncodex mcp add microsoft-mvp -- node "$PWD/dist/mcp/server.js"';
-        } else if (state.client === "all") {
-          s2Title.textContent = "2. Connect Claude Code, Codex & Antigravity";
-          s2Desc.textContent = "Creates any missing skills folders automatically and registers MCP for Claude Code and Codex.";
+        } else if (state.client === "grok") {
+          s2Title.textContent = "2. Connect Grok";
+          s2Desc.textContent = "Wires the safe MVP workflow and MCP tools for Grok only.";
           s2Code.textContent = isWin
-            ? 'foreach ($c in ".agents",".claude",".codex") {\n  $d = "$env:USERPROFILE\\$c\\skills"; mkdir $d -Force | Out-Null\n  New-Item -ItemType Junction -Force "$d\\microsoft-mvp" -Target "$PWD\\skills\\microsoft-mvp" | Out-Null\n}\nclaude mcp add -s user microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"\ncodex mcp add microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"'
-            : 'for c in .agents .claude .codex; do\n  mkdir -p ~/$c/skills && ln -sfn "$PWD/skills/microsoft-mvp" ~/$c/skills/microsoft-mvp\ndone\nclaude mcp add -s user microsoft-mvp -- node "$PWD/dist/mcp/server.js"\ncodex mcp add microsoft-mvp -- node "$PWD/dist/mcp/server.js"';
+            ? '$d = "$env:USERPROFILE\\.grok\\skills"; mkdir $d -Force | Out-Null\nNew-Item -ItemType Junction -Force "$d\\microsoft-mvp" -Target "$PWD\\skills\\microsoft-mvp" | Out-Null\ngrok mcp add microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"'
+            : 'mkdir -p ~/.grok/skills\nln -sfn "$PWD/skills/microsoft-mvp" ~/.grok/skills/microsoft-mvp\ngrok mcp add microsoft-mvp -- node "$PWD/dist/mcp/server.js"';
+        } else if (state.client === "all") {
+          s2Title.textContent = "2. Connect Claude Code, Codex, Grok & Antigravity";
+          s2Desc.textContent = "Creates any missing skills folders automatically and registers MCP for Claude Code, Codex, and Grok.";
+          s2Code.textContent = isWin
+            ? 'foreach ($c in ".agents",".claude",".codex",".grok") {\n  $d = "$env:USERPROFILE\\$c\\skills"; mkdir $d -Force | Out-Null\n  New-Item -ItemType Junction -Force "$d\\microsoft-mvp" -Target "$PWD\\skills\\microsoft-mvp" | Out-Null\n}\nclaude mcp add -s user microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"\ncodex mcp add microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"\ngrok mcp add microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"'
+            : 'for c in .agents .claude .codex .grok; do\n  mkdir -p ~/$c/skills && ln -sfn "$PWD/skills/microsoft-mvp" ~/$c/skills/microsoft-mvp\ndone\nclaude mcp add -s user microsoft-mvp -- node "$PWD/dist/mcp/server.js"\ncodex mcp add microsoft-mvp -- node "$PWD/dist/mcp/server.js"\ngrok mcp add microsoft-mvp -- node "$PWD/dist/mcp/server.js"';
         } else {
           s2Title.textContent = "2. Verify your login";
           s2Meta.textContent = "NO AI CLIENT NEEDED";
@@ -398,7 +405,9 @@ claude mcp add -s user microsoft-mvp -- node "$PWD\dist\mcp\server.js"</pre>
               ? "Claude Code"
               : state.client === "codex"
                 ? "Codex"
-                : "your AI assistant";
+                : state.client === "grok"
+                  ? "Grok"
+                  : "your AI assistant";
           s3Title.textContent = "3. Try a safe read-only check";
           s3Meta.textContent = "FIRST WIN · READ-ONLY";
           s3Desc.textContent =

@@ -195,6 +195,7 @@ const homePicker = await evalJs(`(() => {
   const macBtn = document.querySelector('[data-picker="os"] [data-value="mac"]');
   const winBtn = document.querySelector('[data-picker="os"] [data-value="win"]');
   const codexBtn = document.querySelector('[data-picker="client"] [data-value="codex"]');
+  const grokBtn = document.querySelector('[data-picker="client"] [data-value="grok"]');
   const agentBtn = document.querySelector('[data-picker="client"] [data-value="agent"]');
   const claudeBtn = document.querySelector('[data-picker="client"] [data-value="claude"]');
 
@@ -202,7 +203,16 @@ const homePicker = await evalJs(`(() => {
   claudeBtn.click();
   const macClaudeSafe = document.getElementById("step-2-code").textContent.includes("mkdir -p ~/.claude/skills");
 
+  grokBtn.click();
+  const macGrokSafe = document.getElementById("step-2-code").textContent.includes("mkdir -p ~/.grok/skills")
+    && document.getElementById("step-2-code").textContent.includes("grok mcp add microsoft-mvp -- node")
+    && !document.getElementById("step-2-code").textContent.includes("claude mcp add");
+
   winBtn.click();
+  grokBtn.click();
+  const winGrokSafe = document.getElementById("step-2-code").textContent.includes("\\\\.grok\\\\skills")
+    && document.getElementById("step-2-code").textContent.includes("grok mcp add microsoft-mvp -- node");
+
   codexBtn.click();
   const winCodexSafe = document.getElementById("step-2-code").textContent.includes("mkdir $d -Force")
     && document.getElementById("step-2-code").textContent.includes("codex mcp add")
@@ -219,7 +229,7 @@ const homePicker = await evalJs(`(() => {
       .map((el) => el.getBoundingClientRect().height)
       .filter((h) => h > 0)
   );
-  return { macClaudeSafe, winCodexSafe, agentModeWorks, homeMinTouchHeight: Math.round(homeMinTouchHeight) };
+  return { macClaudeSafe, macGrokSafe, winGrokSafe, winCodexSafe, agentModeWorks, homeMinTouchHeight: Math.round(homeMinTouchHeight) };
 })()`);
 
 // Mobile 390x844 check on / (overflow + topbar clipping regression check)
@@ -448,6 +458,8 @@ assert.equal(report.perf.selfHostingHashActivated, true, "/docs#self-hosting sho
 assert.equal(report.perf.selfHostingInViewport, true, "/docs#self-hosting should remain scrolled into viewport after site-data.json hydrates");
 assert.equal(report.perf.tabPreservedAfterReanchor, true, "__reanchorHash() must not override manually selected tab");
 assert.equal(report.homePicker.macClaudeSafe, true, "macOS Claude Step 2 must run mkdir -p");
+assert.equal(report.homePicker.macGrokSafe, true, "macOS Grok Step 2 must isolate Grok and create ~/.grok/skills");
+assert.equal(report.homePicker.winGrokSafe, true, "Windows Grok Step 2 must wire .grok\\skills and grok mcp add");
 assert.equal(report.homePicker.winCodexSafe, true, "Windows Codex Step 2 must isolate Codex and create dirs");
 assert.equal(report.homePicker.agentModeWorks, true, "Let Agent Install mode failed");
 assert.ok(report.homePicker.homeMinTouchHeight >= 44, `Home touch target < 44px: ${report.homePicker.homeMinTouchHeight}`);
