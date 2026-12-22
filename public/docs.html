@@ -762,6 +762,14 @@ claude mcp add --transport http microsoft-mvp https://&lt;your-app&gt;.vercel.ap
           renderContracts(data);
           populateSelects(data);
           renderPlayground();
+          if (window.location.hash && window.__activateTabFromHash) {
+            requestAnimationFrame(() => {
+              window.__activateTabFromHash({
+                behavior: "instant",
+                onlyIfNotScrolled: true,
+              });
+            });
+          }
         })
         .catch(() => {
           statusEl.className = "status-banner status-err";

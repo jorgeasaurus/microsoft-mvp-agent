@@ -309,6 +309,7 @@ button, select, a { touch-action: manipulation; }
   box-shadow: var(--sheet-edge), var(--sheet-lift);
   margin-bottom: var(--s-5);
   overflow: hidden;
+  scroll-margin-top: 84px;
 }
 .sheet::before {
   content: "";

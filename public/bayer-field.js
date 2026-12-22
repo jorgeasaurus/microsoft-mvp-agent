@@ -458,22 +458,40 @@
     });
   });
 
-  function activateTabFromHash() {
+  let userInteractedScroll = false;
+  const markUserScroll = () => {
+    userInteractedScroll = true;
+  };
+  window.addEventListener("wheel", markUserScroll, { passive: true, once: true });
+  window.addEventListener("touchstart", markUserScroll, { passive: true, once: true });
+
+  function activateTabFromHash(opts) {
+    const options = opts || {};
     const hash = window.location.hash.replace(/^#/, "");
-    if (!hash) return;
+    if (!hash) return false;
     const panel = document.querySelector(
       '.tab-panel[id="' + CSS.escape(hash) + '"], .tab-panel[data-hash="' + CSS.escape(hash) + '"]'
     );
-    if (!panel || !panel.id) return;
+    if (!panel || !panel.id) return false;
     const btn = document.querySelector('[role="tab"][data-target="' + CSS.escape(panel.id) + '"]');
-    if (btn) {
+    if (!btn) return false;
+    if (btn.getAttribute("aria-selected") !== "true") {
       btn.click();
-      const sheet = panel.closest(".sheet") || panel;
-      sheet.scrollIntoView({ behavior: "smooth", block: "start" });
     }
+    if (options.skipScroll) return true;
+    if (options.onlyIfNotScrolled && userInteractedScroll) return true;
+    const sheet = panel.closest(".sheet") || panel;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const behavior = reduced ? "instant" : options.behavior || "smooth";
+    sheet.scrollIntoView({ behavior, block: "start" });
+    return true;
   }
-  activateTabFromHash();
-  window.addEventListener("hashchange", activateTabFromHash);
+  window.__activateTabFromHash = activateTabFromHash;
+  activateTabFromHash({ behavior: "instant" });
+  window.addEventListener("hashchange", () => {
+    userInteractedScroll = false;
+    activateTabFromHash({ behavior: "smooth" });
+  });
 
   document.addEventListener("click", async (e) => {
     const btn = e.target.closest(".copy-btn");
