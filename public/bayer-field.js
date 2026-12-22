@@ -432,9 +432,12 @@
     btn.addEventListener("click", () => setMode(btn.dataset.setMode, true));
   });
 
+  let userSelectedTab = false;
+  let isProgrammaticTabSwitch = false;
   document.querySelectorAll("[data-tabs]").forEach((tablist) => {
     const buttons = Array.from(tablist.querySelectorAll("[role='tab']"));
-    function activate(btn) {
+    function activate(btn, fromUser) {
+      if (fromUser && !isProgrammaticTabSwitch) userSelectedTab = true;
       buttons.forEach((b) => {
         const active = b === btn;
         b.setAttribute("aria-selected", String(active));
@@ -443,53 +446,88 @@
       });
     }
     buttons.forEach((btn, idx) => {
-      btn.addEventListener("click", () => activate(btn));
+      btn.addEventListener("click", () => activate(btn, true));
       btn.addEventListener("keydown", (e) => {
         if (e.key === "ArrowRight") {
           const next = buttons[(idx + 1) % buttons.length];
           next.focus();
-          activate(next);
+          activate(next, true);
         } else if (e.key === "ArrowLeft") {
           const prev = buttons[(idx - 1 + buttons.length) % buttons.length];
           prev.focus();
-          activate(prev);
+          activate(prev, true);
         }
       });
     });
   });
 
-  let userInteractedScroll = false;
-  const markUserScroll = () => {
-    userInteractedScroll = true;
-  };
-  window.addEventListener("wheel", markUserScroll, { passive: true, once: true });
-  window.addEventListener("touchstart", markUserScroll, { passive: true, once: true });
+  let userScrolledAway = false;
+  let expectedScrollY = null;
+  let isProgrammaticScroll = false;
 
-  function activateTabFromHash(opts) {
-    const options = opts || {};
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (isProgrammaticScroll || expectedScrollY === null) return;
+      if (Math.abs(window.scrollY - expectedScrollY) > 4) {
+        userScrolledAway = true;
+      }
+    },
+    { passive: true }
+  );
+
+  function findHashTarget() {
     const hash = window.location.hash.replace(/^#/, "");
-    if (!hash) return false;
+    if (!hash) return null;
     const panel = document.querySelector(
       '.tab-panel[id="' + CSS.escape(hash) + '"], .tab-panel[data-hash="' + CSS.escape(hash) + '"]'
     );
-    if (!panel || !panel.id) return false;
+    if (!panel || !panel.id) return null;
     const btn = document.querySelector('[role="tab"][data-target="' + CSS.escape(panel.id) + '"]');
-    if (!btn) return false;
-    if (btn.getAttribute("aria-selected") !== "true") {
-      btn.click();
-    }
-    if (options.skipScroll) return true;
-    if (options.onlyIfNotScrolled && userInteractedScroll) return true;
+    return btn ? { panel, btn } : null;
+  }
+
+  function scrollToTarget(panel, behavior) {
     const sheet = panel.closest(".sheet") || panel;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const behavior = reduced ? "instant" : options.behavior || "smooth";
-    sheet.scrollIntoView({ behavior, block: "start" });
+    const resolvedBehavior = reduced ? "instant" : behavior;
+    isProgrammaticScroll = true;
+    sheet.scrollIntoView({ behavior: resolvedBehavior, block: "start" });
+    expectedScrollY = resolvedBehavior === "instant" ? window.scrollY : null;
+    requestAnimationFrame(() => {
+      if (resolvedBehavior === "instant") expectedScrollY = window.scrollY;
+      isProgrammaticScroll = false;
+    });
+  }
+
+  function activateTabFromHash(opts) {
+    const options = opts || {};
+    const target = findHashTarget();
+    if (!target) return false;
+    if (target.btn.getAttribute("aria-selected") !== "true") {
+      isProgrammaticTabSwitch = true;
+      try {
+        target.btn.click();
+      } finally {
+        isProgrammaticTabSwitch = false;
+      }
+    }
+    scrollToTarget(target.panel, options.behavior || "instant");
     return true;
   }
-  window.__activateTabFromHash = activateTabFromHash;
+
+  window.__reanchorHash = function () {
+    if (userScrolledAway || userSelectedTab) return false;
+    const target = findHashTarget();
+    if (!target || !target.panel.classList.contains("active")) return false;
+    scrollToTarget(target.panel, "instant");
+    return true;
+  };
+
   activateTabFromHash({ behavior: "instant" });
   window.addEventListener("hashchange", () => {
-    userInteractedScroll = false;
+    userScrolledAway = false;
+    userSelectedTab = false;
     activateTabFromHash({ behavior: "smooth" });
   });
 

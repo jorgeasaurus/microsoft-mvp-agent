@@ -252,12 +252,19 @@ await new Promise((r) => setTimeout(r, 500));
 
 const docsPerf = await evalJs(`(() => {
   const selfHostRect = document.getElementById("self-hosting").getBoundingClientRect();
+  // Verify manual tab switch is NOT reverted by __reanchorHash()
+  document.querySelector('[data-target="ex-plan"]').click();
+  const reanchorAfterTabSwitch = window.__reanchorHash();
+  const tabPreserved = document.getElementById("ex-plan").classList.contains("active") && !reanchorAfterTabSwitch;
+  // Restore #ex-vercel tab
+  document.querySelector('[data-target="ex-vercel"]').click();
   return {
     docsDesktopOverflowPx: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
     hydratedToolsCount: document.querySelectorAll("#mcp-tools-tbody tr").length,
     hydratedTypesCount: document.querySelectorAll("#pg-type option").length,
     selfHostingHashActivated: document.getElementById("ex-vercel").classList.contains("active"),
-    selfHostingInViewport: selfHostRect.top >= 0 && selfHostRect.top < window.innerHeight
+    selfHostingInViewport: selfHostRect.top >= 0 && selfHostRect.top < window.innerHeight,
+    tabPreservedAfterReanchor: tabPreserved
   };
 })()`);
 Object.assign(perf, docsPerf);
@@ -434,6 +441,7 @@ assert.equal(report.perf.homeIsSimple, true, "Home should keep playground in /do
 assert.equal(report.perf.homeNoLoginTrap, true, "Home should not link directly to /login");
 assert.equal(report.perf.selfHostingHashActivated, true, "/docs#self-hosting should activate #ex-vercel");
 assert.equal(report.perf.selfHostingInViewport, true, "/docs#self-hosting should remain scrolled into viewport after site-data.json hydrates");
+assert.equal(report.perf.tabPreservedAfterReanchor, true, "__reanchorHash() must not override manually selected tab");
 assert.equal(report.homePicker.macClaudeSafe, true, "macOS Claude Step 2 must run mkdir -p");
 assert.equal(report.homePicker.winCodexSafe, true, "Windows Codex Step 2 must isolate Codex and create dirs");
 assert.equal(report.homePicker.agentModeWorks, true, "Let Agent Install mode failed");
