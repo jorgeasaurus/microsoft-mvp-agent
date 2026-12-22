@@ -513,6 +513,9 @@
   }
 
   window.__withHashHydration = function (renderFn) {
+    if (expectedScrollY !== null && Math.abs(window.scrollY - expectedScrollY) > 4) {
+      userScrolledAway = true;
+    }
     isHydrating = true;
     try {
       renderFn();
@@ -531,6 +534,9 @@
   };
 
   window.__reanchorHash = function () {
+    if (expectedScrollY !== null && Math.abs(window.scrollY - expectedScrollY) > 4) {
+      userScrolledAway = true;
+    }
     if (userScrolledAway || userSelectedTab) return false;
     const target = findHashTarget();
     if (!target || !target.panel.classList.contains("active")) return false;
