@@ -432,9 +432,12 @@
     btn.addEventListener("click", () => setMode(btn.dataset.setMode, true));
   });
 
+  let userSelectedTab = false;
+  let isProgrammaticTabSwitch = false;
   document.querySelectorAll("[data-tabs]").forEach((tablist) => {
     const buttons = Array.from(tablist.querySelectorAll("[role='tab']"));
-    function activate(btn) {
+    function activate(btn, fromUser) {
+      if (fromUser && !isProgrammaticTabSwitch) userSelectedTab = true;
       buttons.forEach((b) => {
         const active = b === btn;
         b.setAttribute("aria-selected", String(active));
@@ -443,36 +446,125 @@
       });
     }
     buttons.forEach((btn, idx) => {
-      btn.addEventListener("click", () => activate(btn));
+      btn.addEventListener("click", () => activate(btn, true));
       btn.addEventListener("keydown", (e) => {
         if (e.key === "ArrowRight") {
           const next = buttons[(idx + 1) % buttons.length];
           next.focus();
-          activate(next);
+          activate(next, true);
         } else if (e.key === "ArrowLeft") {
           const prev = buttons[(idx - 1 + buttons.length) % buttons.length];
           prev.focus();
-          activate(prev);
+          activate(prev, true);
         }
       });
     });
   });
 
-  document.querySelectorAll(".code-wrap").forEach((wrap) => {
-    const btn = wrap.querySelector(".copy-btn");
-    const pre = wrap.querySelector("pre");
-    if (!btn || !pre) return;
-    btn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(pre.innerText.trim());
-        const prev = btn.textContent;
-        btn.textContent = "Copied";
-        setTimeout(() => {
-          btn.textContent = prev;
-        }, 1400);
-      } catch {
-        btn.textContent = "Select & Copy";
+  let userScrolledAway = false;
+  let expectedScrollY = null;
+  let isHydrating = false;
+  let hydrationDone = false;
+
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (isHydrating || hydrationDone || expectedScrollY === null) return;
+      if (Math.abs(window.scrollY - expectedScrollY) > 4) {
+        userScrolledAway = true;
       }
-    });
+    },
+    { passive: true }
+  );
+
+  function findHashTarget() {
+    const hash = window.location.hash.replace(/^#/, "");
+    if (!hash) return null;
+    const panel = document.querySelector(
+      '.tab-panel[id="' + CSS.escape(hash) + '"], .tab-panel[data-hash="' + CSS.escape(hash) + '"]'
+    );
+    if (!panel || !panel.id) return null;
+    const btn = document.querySelector('[role="tab"][data-target="' + CSS.escape(panel.id) + '"]');
+    return btn ? { panel, btn } : null;
+  }
+
+  function scrollToTarget(panel, behavior) {
+    const sheet = panel.closest(".sheet") || panel;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const resolvedBehavior = reduced || !hydrationDone ? "instant" : behavior;
+    sheet.scrollIntoView({ behavior: resolvedBehavior, block: "start" });
+    expectedScrollY = resolvedBehavior === "instant" ? window.scrollY : null;
+  }
+
+  function activateTabFromHash(opts) {
+    const options = opts || {};
+    const target = findHashTarget();
+    if (!target) return false;
+    if (target.btn.getAttribute("aria-selected") !== "true") {
+      isProgrammaticTabSwitch = true;
+      try {
+        target.btn.click();
+      } finally {
+        isProgrammaticTabSwitch = false;
+      }
+    }
+    scrollToTarget(target.panel, options.behavior || "instant");
+    return true;
+  }
+
+  window.__withHashHydration = function (renderFn) {
+    if (expectedScrollY !== null && Math.abs(window.scrollY - expectedScrollY) > 4) {
+      userScrolledAway = true;
+    }
+    isHydrating = true;
+    try {
+      renderFn();
+      if (!userScrolledAway && !userSelectedTab) {
+        const target = findHashTarget();
+        if (target && target.panel.classList.contains("active")) {
+          scrollToTarget(target.panel, "instant");
+        }
+      }
+    } finally {
+      hydrationDone = true;
+      requestAnimationFrame(() => {
+        isHydrating = false;
+      });
+    }
+  };
+
+  window.__reanchorHash = function () {
+    if (expectedScrollY !== null && Math.abs(window.scrollY - expectedScrollY) > 4) {
+      userScrolledAway = true;
+    }
+    if (userScrolledAway || userSelectedTab) return false;
+    const target = findHashTarget();
+    if (!target || !target.panel.classList.contains("active")) return false;
+    scrollToTarget(target.panel, "instant");
+    return true;
+  };
+
+  activateTabFromHash({ behavior: "instant" });
+  window.addEventListener("hashchange", () => {
+    userScrolledAway = false;
+    userSelectedTab = false;
+    activateTabFromHash({ behavior: hydrationDone ? "smooth" : "instant" });
+  });
+
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".copy-btn");
+    if (!btn) return;
+    const wrap = btn.closest(".code-wrap");
+    const pre = wrap ? wrap.querySelector("pre") : null;
+    if (!pre) return;
+    try {
+      await navigator.clipboard.writeText(pre.innerText.trim());
+      btn.textContent = "Copied";
+      setTimeout(() => {
+        btn.textContent = "Copy";
+      }, 1400);
+    } catch {
+      btn.textContent = "Select & Copy";
+    }
   });
 })();

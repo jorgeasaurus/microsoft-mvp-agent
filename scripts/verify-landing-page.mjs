@@ -26,6 +26,7 @@ const MIME = {
   ".json": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
   ".md": "text/markdown; charset=utf-8",
+  ".png": "image/png",
 };
 
 function freePort() {
@@ -185,18 +186,92 @@ const perf = await evalJs(`(() => {
     homeHasGithubLink: Boolean(document.querySelector('a[href="https://github.com/jorgeasaurus/microsoft-mvp-agent"]')),
     homeHasDocsLink: Boolean(document.querySelector('a[href="/docs"]')),
     homeIsSimple: !document.getElementById("playground"),
+    homeNoLoginTrap: !document.querySelector('a[href="/login"]'),
   };
 })()`);
 
-// Verify /docs technical stub (playground, contracts, live sync, contrast, touch targets)
-await cdp("Page.navigate", { url: `http://127.0.0.1:${httpPort}/docs` });
+// Verify interactive 2-click setup picker on /
+const homePicker = await evalJs(`(() => {
+  const macBtn = document.querySelector('[data-picker="os"] [data-value="mac"]');
+  const winBtn = document.querySelector('[data-picker="os"] [data-value="win"]');
+  const codexBtn = document.querySelector('[data-picker="client"] [data-value="codex"]');
+  const agentBtn = document.querySelector('[data-picker="client"] [data-value="agent"]');
+  const claudeBtn = document.querySelector('[data-picker="client"] [data-value="claude"]');
+
+  macBtn.click();
+  claudeBtn.click();
+  const macClaudeSafe = document.getElementById("step-2-code").textContent.includes("mkdir -p ~/.claude/skills");
+
+  winBtn.click();
+  codexBtn.click();
+  const winCodexSafe = document.getElementById("step-2-code").textContent.includes("mkdir $d -Force")
+    && document.getElementById("step-2-code").textContent.includes("codex mcp add")
+    && !document.getElementById("step-2-code").textContent.includes("claude mcp add");
+
+  agentBtn.click();
+  const agentModeWorks = document.documentElement.getAttribute("data-mode") === "agent"
+    && document.getElementById("step-2-card").style.display === "none"
+    && document.getElementById("step-1-code").textContent.includes("/llms.txt");
+
+  claudeBtn.click();
+  const homeMinTouchHeight = Math.min(
+    ...Array.from(document.querySelectorAll(".picker-btn, .hero-actions .btn, .step-card .copy-btn"))
+      .map((el) => el.getBoundingClientRect().height)
+      .filter((h) => h > 0)
+  );
+  return { macClaudeSafe, winCodexSafe, agentModeWorks, homeMinTouchHeight: Math.round(homeMinTouchHeight) };
+})()`);
+
+// Mobile 390x844 check on / (overflow + topbar clipping regression check)
+await cdp("Emulation.setDeviceMetricsOverride", {
+  width: 390,
+  height: 844,
+  deviceScaleFactor: 2,
+  mobile: true,
+});
+await new Promise((r) => setTimeout(r, 200));
+const homeMobile = await evalJs(`(() => {
+  const overflowPx = Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const clippedControls = Array.from(document.querySelectorAll(".topbar a, .topbar button"))
+    .filter((el) => getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0)
+    .filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1)
+    .map((el) => ({ label: el.getAttribute("aria-label") || el.textContent.trim(), right: Math.round(el.getBoundingClientRect().right) }));
+  return { overflowPx, clippedControls };
+})()`);
+
+// Restore desktop before navigating to /docs
+await cdp("Emulation.setDeviceMetricsOverride", {
+  width: 1440,
+  height: 900,
+  deviceScaleFactor: 2,
+  mobile: false,
+});
+
+// Verify /docs#self-hosting deep-link activates Self-Host on Vercel tab
+await cdp("Page.navigate", { url: `http://127.0.0.1:${httpPort}/docs#self-hosting` });
 await new Promise((r) => setTimeout(r, 500));
 
-const docsPerf = await evalJs(`(() => ({
-  docsDesktopOverflowPx: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
-  hydratedToolsCount: document.querySelectorAll("#mcp-tools-tbody tr").length,
-  hydratedTypesCount: document.querySelectorAll("#pg-type option").length
-}))()`);
+const docsPerf = await evalJs(`(() => {
+  // Capture deep-link activation and viewport state BEFORE clicking any tabs
+  const selfHostingHashActivated = document.getElementById("ex-vercel").classList.contains("active");
+  const selfHostRect = document.getElementById("self-hosting").getBoundingClientRect();
+  const selfHostingInViewport =
+    selfHostRect.height > 0 && selfHostRect.top >= 0 && selfHostRect.top < window.innerHeight;
+  // Verify manual tab switch is NOT reverted by __reanchorHash()
+  document.querySelector('[data-target="ex-plan"]').click();
+  const reanchorAfterTabSwitch = window.__reanchorHash();
+  const tabPreserved = document.getElementById("ex-plan").classList.contains("active") && !reanchorAfterTabSwitch;
+  // Restore #ex-vercel tab
+  document.querySelector('[data-target="ex-vercel"]').click();
+  return {
+    docsDesktopOverflowPx: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    hydratedToolsCount: document.querySelectorAll("#mcp-tools-tbody tr").length,
+    hydratedTypesCount: document.querySelectorAll("#pg-type option").length,
+    selfHostingHashActivated,
+    selfHostingInViewport,
+    tabPreservedAfterReanchor: tabPreserved
+  };
+})()`);
 Object.assign(perf, docsPerf);
 
 // Reduced-motion 0-tick check
@@ -315,7 +390,7 @@ const interactions = await evalJs(`(async () => {
   };
 })()`);
 
-// Mobile 390x844 overflow check
+// Mobile 390x844 overflow + topbar clipping check on /docs
 await cdp("Emulation.setDeviceMetricsOverride", {
   width: 390,
   height: 844,
@@ -323,12 +398,21 @@ await cdp("Emulation.setDeviceMetricsOverride", {
   mobile: true,
 });
 await new Promise((r) => setTimeout(r, 200));
-const mobileOverflowPx = await evalJs(
-  "Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)"
-);
+const docsMobile = await evalJs(`(() => {
+  const overflowPx = Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const clippedControls = Array.from(document.querySelectorAll(".topbar a, .topbar button"))
+    .filter((el) => getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0)
+    .filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1)
+    .map((el) => ({ label: el.getAttribute("aria-label") || el.textContent.trim(), right: Math.round(el.getBoundingClientRect().right) }));
+  return { overflowPx, clippedControls };
+})()`);
+const mobileOverflowPx = Math.max(homeMobile.overflowPx, docsMobile.overflowPx);
 
 const report = {
   perf,
+  homePicker,
+  homeMobile,
+  docsMobile,
   reducedMotionTicks: rmAfter - rmBefore,
   hiddenTabTicks: hidAfter - hidBefore,
   mobileOverflowPx,
@@ -359,6 +443,16 @@ assert.equal(report.perf.docsDesktopOverflowPx, 0, "Docs desktop horizontal over
 assert.equal(report.perf.homeHasGithubLink, true, "Home missing GitHub link");
 assert.equal(report.perf.homeHasDocsLink, true, "Home missing /docs link");
 assert.equal(report.perf.homeIsSimple, true, "Home should keep playground in /docs");
+assert.equal(report.perf.homeNoLoginTrap, true, "Home should not link directly to /login");
+assert.equal(report.perf.selfHostingHashActivated, true, "/docs#self-hosting should activate #ex-vercel");
+assert.equal(report.perf.selfHostingInViewport, true, "/docs#self-hosting should remain scrolled into viewport after site-data.json hydrates");
+assert.equal(report.perf.tabPreservedAfterReanchor, true, "__reanchorHash() must not override manually selected tab");
+assert.equal(report.homePicker.macClaudeSafe, true, "macOS Claude Step 2 must run mkdir -p");
+assert.equal(report.homePicker.winCodexSafe, true, "Windows Codex Step 2 must isolate Codex and create dirs");
+assert.equal(report.homePicker.agentModeWorks, true, "Let Agent Install mode failed");
+assert.ok(report.homePicker.homeMinTouchHeight >= 44, `Home touch target < 44px: ${report.homePicker.homeMinTouchHeight}`);
+assert.equal(report.homeMobile.clippedControls.length, 0, `Home mobile topbar clipped: ${JSON.stringify(report.homeMobile.clippedControls)}`);
+assert.equal(report.docsMobile.clippedControls.length, 0, `Docs mobile topbar clipped: ${JSON.stringify(report.docsMobile.clippedControls)}`);
 assert.equal(report.mobileOverflowPx, 0, "Mobile horizontal overflow detected");
 assert.equal(report.perf.hydratedToolsCount, 10, "Expected 10 hydrated MCP tools");
 assert.equal(report.perf.hydratedTypesCount, 13, "Expected 13 hydrated activity types");

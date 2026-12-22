@@ -6,7 +6,39 @@
   <title>microsoft-mvp-agent — Get Started</title>
   <meta
     name="description"
-    content="Type-safe CLI, MCP server, and Agent Skill for https://mvp.microsoft.com/ — quick setup for macOS, Windows, Linux, and Vercel."
+    content="Log your Microsoft MVP activities by chatting with your AI assistant. Dry-run previews, duplicate checks, and OS keychain login for Windows, macOS, and Linux."
+  />
+  <link rel="canonical" href="https://mvp.jorgeasaur.us/" />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230369a1'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='monospace' font-weight='700' font-size='22'%3EMVP%3C/text%3E%3C/svg%3E"
+  />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="microsoft-mvp-agent" />
+  <meta property="og:title" content="microsoft-mvp-agent — Log your Microsoft MVP activities with your AI assistant" />
+  <meta
+    property="og:description"
+    content="Paste a blog, talk, or GitHub link. Checks duplicates, fills live mvp.microsoft.com fields, and waits for your OK before saving."
+  />
+  <meta property="og:url" content="https://mvp.jorgeasaur.us/" />
+  <meta property="og:image" content="https://mvp.jorgeasaur.us/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta
+    property="og:image:alt"
+    content="microsoft-mvp-agent — Log your Microsoft MVP activities with your AI assistant. Dry-run previews, duplicate checks, and OS keychain login."
+  />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="microsoft-mvp-agent — Log your Microsoft MVP activities with your AI assistant" />
+  <meta
+    name="twitter:description"
+    content="Paste a blog, talk, or GitHub link. Checks duplicates, fills live mvp.microsoft.com fields, and waits for your OK before saving."
+  />
+  <meta name="twitter:image" content="https://mvp.jorgeasaur.us/og-image.png" />
+  <meta
+    name="twitter:image:alt"
+    content="microsoft-mvp-agent — Log your Microsoft MVP activities with your AI assistant. Dry-run previews, duplicate checks, and OS keychain login."
   />
   <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM and Agent Setup Index" />
   <link rel="alternate" type="text/markdown" href="/SKILL.md" title="Microsoft MVP Agent Skill" />
@@ -14,11 +46,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     rel="stylesheet"
-    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=optional"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=optional"
   />
   <link rel="stylesheet" href="/shared.css" />
 </head>
-<body>
+<body class="home-page">
   <div id="listing-field" class="listing-field" aria-hidden="true">
     <canvas id="bg-canvas"></canvas>
   </div>
@@ -34,7 +66,7 @@
         </a>
 
         <nav class="nav-links" aria-label="Primary">
-          <a href="/" aria-current="page">Get Started</a>
+          <a href="#get-started" aria-current="page">Get Started</a>
           <a href="/docs">Technical Docs</a>
           <a href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.5 1.4-4.5-2.5-6-3m12 5v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
@@ -43,17 +75,6 @@
         </nav>
 
         <div class="topbar-controls">
-          <div class="mode-switch" role="group" aria-label="Audience mode">
-            <button class="mode-btn" type="button" data-set-mode="human" aria-pressed="true">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.6-3.6 4.4-5.4 8-5.4s6.4 1.8 8 5.4"/></svg>
-              Human
-            </button>
-            <button class="mode-btn" type="button" data-set-mode="agent" aria-pressed="false">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/></svg>
-              Agent
-            </button>
-          </div>
-
           <button
             id="field-toggle"
             class="icon-btn"
@@ -66,7 +87,7 @@
             </svg>
           </button>
 
-          <a class="icon-btn" href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer" aria-label="GitHub Repository" title="GitHub Repository">
+          <a class="icon-btn topbar-github-icon" href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer" aria-label="GitHub Repository" title="GitHub Repository">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.5 1.4-4.5-2.5-6-3m12 5v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
           </a>
         </div>
@@ -78,216 +99,140 @@
       <section class="hero" aria-label="Overview">
         <div class="hero-grid">
           <div>
-            <div class="hero-scrim">
-              <span class="only-human">CLI · MCP Server · Agent Skill</span>
-              <span class="only-agent">Agent Mode · /llms.txt · /SKILL.md</span>
-            </div>
-
-            <div class="only-human">
-              <h1>Automate your Microsoft MVP activities safely.</h1>
-              <p class="hero-lead">
-                A type-safe CLI, MCP server, and Agent Skill for <code>mvp.microsoft.com</code>.
-                Zero-paste login, live taxonomy validation, duplicate checks, and dry-run previews before anything hits your live profile.
-              </p>
-              <div class="hero-actions">
-                <a class="btn btn-primary" href="#get-started">Get Started</a>
-                <a class="btn btn-secondary" href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">
-                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.5 1.4-4.5-2.5-6-3m12 5v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
-                  GitHub
-                </a>
-                <a class="btn btn-secondary" href="/docs">Technical Docs &amp; Playground</a>
-              </div>
-            </div>
-
-            <div class="only-agent">
-              <h1>Point your agent at /llms.txt &amp; /SKILL.md.</h1>
-              <p class="hero-lead">
-                Read <a href="/llms.txt"><code>/llms.txt</code></a> and <a href="/SKILL.md"><code>/SKILL.md</code></a> directly instead of scraping HTML.
-                Use local <code>mvp</code> CLI or connect over Streamable HTTP at <code><span data-origin-url>https://mvp.jorgeasaur.us</span>/mcp</code>.
-              </p>
-              <div class="hero-actions">
-                <a class="btn btn-primary" href="/llms.txt">Open /llms.txt</a>
-                <a class="btn btn-secondary" href="/SKILL.md">Open /SKILL.md</a>
-                <a class="btn btn-secondary" href="/docs">Technical Reference</a>
-              </div>
+            <div class="hero-scrim">Dry-run first · Always asks before saving</div>
+            <h1>Log your Microsoft MVP activities by chatting with your AI assistant.</h1>
+            <p class="hero-lead">
+              Paste a blog post, talk, or GitHub link. Your assistant checks for duplicates, fills in the right Microsoft MVP fields, and waits for your OK before anything touches <code>mvp.microsoft.com</code>.
+            </p>
+            <ul class="trust-strip" aria-label="Safety guarantees">
+              <li>Uses your normal Microsoft sign-in</li>
+              <li>Credentials stay in your OS keychain</li>
+              <li>Runs locally (~2 min setup)</li>
+            </ul>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="#get-started">Start 3-Step Setup</a>
+              <a class="btn btn-secondary" href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.5 1.4-4.5-2.5-6-3m12 5v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
+                View on GitHub
+              </a>
+              <a class="btn btn-secondary" href="/docs">Technical Docs</a>
             </div>
           </div>
 
-          <div class="terminal-sheet" aria-label="Quick workflow preview">
-            <div class="terminal-well">
-              <div class="terminal-bar">
-                <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-                <span class="only-human">quickstart</span>
-                <span class="only-agent">agent workflow</span>
-              </div>
-              <div class="terminal-body only-human">
-<div><span class="t-cmd">$ mvp auth login</span></div>
-<div><span class="t-ok">OK</span> Stored in OS keychain / DPAPI</div>
-<br />
-<div><span class="t-cmd">$ mvp plan --file drafts.json</span></div>
-<div><span class="t-ok">OK</span> Validated · duplicates checked</div>
-<br />
-<div><span class="t-cmd">$ mvp create --file blog.json --confirm</span></div>
-<div><span class="t-ok">OK</span> Saved &amp; verified via GET read-back</div>
-              </div>
-              <div class="terminal-body only-agent">
-<div><span class="t-cmd">GET <span data-origin-url>https://mvp.jorgeasaur.us</span>/llms.txt</span></div>
-<div><span class="t-cmd">GET <span data-origin-url>https://mvp.jorgeasaur.us</span>/SKILL.md</span></div>
-<br />
-<div><span class="t-ok">1.</span> mvp_auth_status (never ask for tokens)</div>
-<div><span class="t-ok">2.</span> mvp_get_metadata (13 live types)</div>
-<div><span class="t-ok">3.</span> mvp_plan_activities (dry-run dedup)</div>
-<div><span class="t-ok">4.</span> HARD STOP before confirm: true</div>
+          <div class="preview-card" aria-label="Example dry-run conversation">
+            <div class="preview-head">
+              <span>Example: logging a blog post</span>
+              <span>Read-only preview</span>
+            </div>
+            <div class="preview-bubble-user">
+              <small>You</small>
+              "Log my new Intune post at https://example.com/intune-laps — preview first, don't submit yet."
+            </div>
+            <div class="preview-bubble-draft">
+              <span class="draft-tag">DRY-RUN READY · NO DUPLICATES FOUND</span>
+              <dl class="draft-kv">
+                <dt>Type</dt><dd>Blog (Author)</dd>
+                <dt>Area</dt><dd>Microsoft Intune</dd>
+                <dt>Date</dt><dd>Dec 20, 2026 · 420 views</dd>
+              </dl>
+              <div class="draft-gate">
+                <span>Waiting for your approval before saving.</span>
+                <span class="gate-pill">Approve &amp; Save</span>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- GET STARTED (THE ONLY MAIN SHEET ON THE LANDING PAGE) -->
+      <!-- GUIDED 3-STEP SETUP -->
       <section id="get-started" class="sheet" aria-labelledby="gs-heading">
         <div class="section-head">
           <div class="kicker">Get Started</div>
-          <h2 id="gs-heading">Install, sign in, and connect your agent</h2>
-          <p class="section-desc">
-            Requires Node 22+. Works locally on macOS, Windows, and Linux, or remotely over Streamable HTTP on Vercel.
-          </p>
+          <h2 id="gs-heading">Pick your computer and assistant</h2>
         </div>
 
-        <div class="sub-block agent-featured only-agent">
-          <h3>Copy-Paste Agent Setup Prompt</h3>
-          <div class="code-wrap">
-            <div class="code-head"><span>prompt</span><button class="copy-btn" type="button">Copy</button></div>
-<pre>Read <span data-origin-url>https://mvp.jorgeasaur.us</span>/llms.txt and <span data-origin-url>https://mvp.jorgeasaur.us</span>/SKILL.md.
-Use the local `mvp` CLI if installed, or connect to <span data-origin-url>https://mvp.jorgeasaur.us</span>/mcp
-(Authorization: Bearer $MCP_API_KEY). Always check auth status, load live metadata,
-run dry-run `plan` / deduplication, and wait for my approval before any `--confirm` / `confirm: true` write.</pre>
+        <div id="setup-picker" class="picker-bar" role="region" aria-label="Setup path selector">
+          <div class="picker-group">
+            <span class="picker-label">1. Computer</span>
+            <div class="picker-options" role="group" aria-label="Operating system" data-picker="os">
+              <button class="picker-btn" type="button" data-value="win" aria-pressed="true">Windows (PowerShell)</button>
+              <button class="picker-btn" type="button" data-value="mac" aria-pressed="false">macOS / Linux</button>
+            </div>
+          </div>
+
+          <div class="picker-group">
+            <span class="picker-label">2. Assistant</span>
+            <div class="picker-options" role="group" aria-label="Setup method" data-picker="client">
+              <button class="picker-btn" type="button" data-value="claude" aria-pressed="true">Claude Code</button>
+              <button class="picker-btn" type="button" data-value="codex" aria-pressed="false">Codex</button>
+              <button class="picker-btn" type="button" data-value="all" aria-pressed="false">All Agents</button>
+              <button class="picker-btn" type="button" data-value="agent" aria-pressed="false">Let Agent Install</button>
+              <button class="picker-btn" type="button" data-value="cli" aria-pressed="false">Terminal only</button>
+            </div>
           </div>
         </div>
 
-        <div class="tablist" role="tablist" data-tabs="setup">
-          <button class="tab-btn" role="tab" aria-selected="true" data-target="tab-mac">macOS / Linux</button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-target="tab-win">Windows (PowerShell)</button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-target="tab-agent">Agent Prompt &amp; Remote MCP</button>
+        <div id="prereq-banner" class="prereq-banner" aria-live="polite">
+          <strong>Before Step 1:</strong> Requires Node.js 22+. Don't have it? Run <code>winget install OpenJS.NodeJS.LTS</code> once, then reopen PowerShell.
         </div>
 
-        <div class="tab-panel active" id="tab-mac">
-          <div class="grid-2">
-            <div class="sub-block">
-              <h3>1. Clone, Build &amp; Sign In</h3>
-              <div class="code-wrap">
-                <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
-<pre>git clone https://github.com/jorgeasaurus/microsoft-mvp-agent.git
+        <div class="vertical-steps">
+          <div class="step-card" id="step-1-card">
+            <div class="step-card-head">
+              <h3 id="step-1-title">1. Install &amp; sign in</h3>
+              <span id="step-1-meta" class="step-meta">~1 MIN · POWERSHELL</span>
+            </div>
+            <p id="step-1-desc">Downloads the tool, builds locally, and opens Edge or Chrome once so you sign in normally. Your session stays in Windows DPAPI—never pasted into chat.</p>
+            <div class="code-wrap">
+              <div class="code-head">
+                <span id="step-1-lang">powershell</span>
+                <button class="copy-btn" type="button">Copy</button>
+              </div>
+              <pre id="step-1-code">git clone https://github.com/jorgeasaurus/microsoft-mvp-agent.git
 cd microsoft-mvp-agent
-npm install &amp;&amp; npm run build &amp;&amp; npm link
-
-# Opens Edge/Chrome and captures redirect automatically
+npm install
+npm run build
+npm link
 mvp auth login</pre>
-              </div>
             </div>
-            <div class="sub-block">
-              <h3>2. Wire Skill &amp; Local MCP</h3>
-              <div class="code-wrap">
-                <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
-<pre># Skill (Claude Code, Codex, Antigravity)
-ln -sfn "$PWD/skills/microsoft-mvp" ~/.agents/skills/microsoft-mvp
-ln -sfn "$PWD/skills/microsoft-mvp" ~/.claude/skills/microsoft-mvp
-ln -sfn "$PWD/skills/microsoft-mvp" ~/.codex/skills/microsoft-mvp
+          </div>
 
-# Stdio MCP
-claude mcp add -s user microsoft-mvp -- node "$PWD/dist/mcp/server.js"
-codex mcp add microsoft-mvp -- node "$PWD/dist/mcp/server.js"</pre>
+          <div class="step-card" id="step-2-card">
+            <div class="step-card-head">
+              <h3 id="step-2-title">2. Connect Claude Code</h3>
+              <span id="step-2-meta" class="step-meta">30 SEC · CREATES DIRS AUTOMATICALLY</span>
+            </div>
+            <p id="step-2-desc">Wires the safe MVP workflow and MCP tools for Claude Code only.</p>
+            <div class="code-wrap">
+              <div class="code-head">
+                <span id="step-2-lang">powershell</span>
+                <button class="copy-btn" type="button">Copy</button>
               </div>
+              <pre id="step-2-code">$d = "$env:USERPROFILE\.claude\skills"; mkdir $d -Force | Out-Null
+New-Item -ItemType Junction -Force "$d\microsoft-mvp" -Target "$PWD\skills\microsoft-mvp" | Out-Null
+claude mcp add -s user microsoft-mvp -- node "$PWD\dist\mcp\server.js"</pre>
+            </div>
+          </div>
+
+          <div class="step-card" id="step-3-card">
+            <div class="step-card-head">
+              <h3 id="step-3-title">3. Try a safe read-only check</h3>
+              <span id="step-3-meta" class="step-meta">FIRST WIN · READ-ONLY</span>
+            </div>
+            <p id="step-3-desc">Paste this into Claude Code to confirm everything works. Nothing on your MVP profile is created or modified.</p>
+            <div class="code-wrap">
+              <div class="code-head">
+                <span id="step-3-lang">prompt</span>
+                <button class="copy-btn" type="button">Copy</button>
+              </div>
+              <pre id="step-3-code" class="prompt-pre">Check my Microsoft MVP login status and show my last 5 logged activities. Don't change anything.</pre>
             </div>
           </div>
         </div>
 
-        <div class="tab-panel" id="tab-win">
-          <div class="grid-2">
-            <div class="sub-block">
-              <h3>1. Clone, Build &amp; Sign In (DPAPI)</h3>
-              <div class="code-wrap">
-                <div class="code-head"><span>powershell</span><button class="copy-btn" type="button">Copy</button></div>
-<pre>git clone https://github.com/jorgeasaurus/microsoft-mvp-agent.git
-cd microsoft-mvp-agent
-npm install; npm run build; npm link
-
-# Zero-paste Edge/Chrome CDP login -> Windows DPAPI
-mvp auth login</pre>
-              </div>
-            </div>
-            <div class="sub-block">
-              <h3>2. Wire Skill &amp; Local MCP</h3>
-              <div class="code-wrap">
-                <div class="code-head"><span>powershell</span><button class="copy-btn" type="button">Copy</button></div>
-<pre># Skill junctions (no admin required)
-New-Item -ItemType Junction -Path "$env:USERPROFILE\.agents\skills\microsoft-mvp" -Target "$PWD\skills\microsoft-mvp"
-New-Item -ItemType Junction -Path "$env:USERPROFILE\.claude\skills\microsoft-mvp" -Target "$PWD\skills\microsoft-mvp"
-New-Item -ItemType Junction -Path "$env:USERPROFILE\.codex\skills\microsoft-mvp" -Target "$PWD\skills\microsoft-mvp"
-
-# Stdio MCP
-claude mcp add -s user microsoft-mvp -- node "$PWD\dist\mcp\server.js"
-codex mcp add microsoft-mvp -- node "$PWD\dist\mcp\server.js"</pre>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="tab-panel" id="tab-agent">
-          <div class="grid-2">
-            <div class="sub-block">
-              <h3>Paste Into Any Agent</h3>
-              <div class="code-wrap">
-                <div class="code-head"><span>prompt</span><button class="copy-btn" type="button">Copy</button></div>
-<pre>Read <span data-origin-url>https://mvp.jorgeasaur.us</span>/llms.txt and <span data-origin-url>https://mvp.jorgeasaur.us</span>/SKILL.md.
-Audit my recent public contributions against my existing MVP profile,
-prepare a validated dry-run plan, and wait for my approval before saving.</pre>
-              </div>
-            </div>
-            <div class="sub-block">
-              <h3>Remote Streamable HTTP MCP</h3>
-              <div class="code-wrap">
-                <div class="code-head"><span>bash</span><button class="copy-btn" type="button">Copy</button></div>
-<pre>claude mcp add --transport http microsoft-mvp <span data-origin-url>https://mvp.jorgeasaur.us</span>/mcp \
-  --header "Authorization: Bearer &lt;YOUR_MCP_API_KEY&gt;"
-
-# Refresh remote 24h session from laptop
-MVP_REMOTE_URL="<span data-origin-url>https://mvp.jorgeasaur.us</span>" \
-MVP_REMOTE_API_KEY="&lt;YOUR_MCP_API_KEY&gt;" \
-mvp auth login --push</pre>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- COMPACT STUB LINKS -->
-      <section class="sheet" aria-label="Technical documentation and links">
-        <div class="grid-3">
-          <a class="sub-block link-card" href="/docs">
-            <div>
-              <h3>Technical Docs &amp; Playground</h3>
-              <p>Interactive 13-type SPA validator, live Microsoft metadata sync, architecture, examples, MCP tools, and exit codes.</p>
-            </div>
-            <span class="link-card-cta">Open /docs →</span>
-          </a>
-
-          <a class="sub-block link-card" href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">
-            <div>
-              <h3>Source Code on GitHub</h3>
-              <p>TypeScript core, CLI, MCP server, Vercel routes, Skill, and automated contract + Chromium verification suite.</p>
-            </div>
-            <span class="link-card-cta">jorgeasaurus/microsoft-mvp-agent →</span>
-          </a>
-
-          <a class="sub-block link-card" href="/login">
-            <div>
-              <h3>Remote Web Login</h3>
-              <p>Protected browser fallback to refresh your 24-hour Entra SPA session on Vercel when away from your laptop.</p>
-            </div>
-            <span class="link-card-cta">Open /login →</span>
-          </a>
-        </div>
+        <p class="selfhost-note">
+          Looking for the interactive 13-type validator, MCP tool contracts, or self-hosting a remote server on Vercel? See <a href="/docs">Technical Docs</a> or jump straight to <a href="/docs#self-hosting">Self-Hosting on Vercel</a>.
+        </p>
       </section>
     </main>
 
@@ -299,13 +244,186 @@ mvp auth login --push</pre>
           <a href="https://github.com/jorgeasaurus/microsoft-mvp-agent" target="_blank" rel="noopener noreferrer">GitHub</a>
           <a href="/llms.txt">llms.txt</a>
           <a href="/SKILL.md">SKILL.md</a>
-          <a href="/login">Login</a>
         </div>
       </div>
     </footer>
   </div>
 
   <script src="/bayer-field.js"></script>
+  <script>
+    (function initSetupPicker() {
+      const origin =
+        window.location.origin && window.location.origin.startsWith("http")
+          ? window.location.origin
+          : "https://mvp.jorgeasaur.us";
+
+      function detectOs() {
+        const plat = (
+          (navigator.userAgentData && navigator.userAgentData.platform) ||
+          navigator.platform ||
+          navigator.userAgent ||
+          ""
+        ).toLowerCase();
+        if (plat.includes("mac") || plat.includes("linux") || plat.includes("x11")) {
+          return "mac";
+        }
+        return "win";
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const state = {
+        os: detectOs(),
+        client: params.get("mode") === "agent" ? "agent" : "claude",
+      };
+
+      const prereqEl = document.getElementById("prereq-banner");
+      const s1Title = document.getElementById("step-1-title");
+      const s1Meta = document.getElementById("step-1-meta");
+      const s1Desc = document.getElementById("step-1-desc");
+      const s1Lang = document.getElementById("step-1-lang");
+      const s1Code = document.getElementById("step-1-code");
+
+      const s2Card = document.getElementById("step-2-card");
+      const s2Title = document.getElementById("step-2-title");
+      const s2Meta = document.getElementById("step-2-meta");
+      const s2Desc = document.getElementById("step-2-desc");
+      const s2Lang = document.getElementById("step-2-lang");
+      const s2Code = document.getElementById("step-2-code");
+
+      const s3Title = document.getElementById("step-3-title");
+      const s3Meta = document.getElementById("step-3-meta");
+      const s3Desc = document.getElementById("step-3-desc");
+      const s3Lang = document.getElementById("step-3-lang");
+      const s3Code = document.getElementById("step-3-code");
+
+      function syncButtons() {
+        document.querySelectorAll("[data-picker]").forEach((group) => {
+          const key = group.dataset.picker;
+          group.querySelectorAll("button[data-value]").forEach((btn) => {
+            btn.setAttribute("aria-pressed", String(btn.dataset.value === state[key]));
+          });
+        });
+      }
+
+      function render() {
+        syncButtons();
+        const isWin = state.os === "win";
+        const isAgent = state.client === "agent";
+
+        document.documentElement.setAttribute("data-mode", isAgent ? "agent" : "human");
+        if (window.__setBgMode) window.__setBgMode(isAgent ? "agent" : "human");
+
+        prereqEl.innerHTML = isWin
+          ? '<strong>Before Step 1:</strong> Requires Node.js 22+. Don\'t have it? Run <code>winget install OpenJS.NodeJS.LTS</code> once, then reopen PowerShell.'
+          : '<strong>Before Step 1:</strong> Requires Node.js 22+. Don\'t have it? Run <code>brew install node</code> (macOS) or check <code>node -v</code>.';
+
+        if (isAgent) {
+          s1Title.textContent = "1. Paste this prompt into your AI assistant";
+          s1Meta.textContent = "OPT-IN AGENT SETUP";
+          s1Desc.textContent =
+            "Your assistant verifies Node 22+, clones the open-source repo, builds locally, wires only itself, and pauses for you to sign in via Edge or Chrome.";
+          s1Lang.textContent = "prompt";
+          s1Code.classList.add("prompt-pre");
+          s1Code.textContent =
+            "Set up microsoft-mvp-agent locally from https://github.com/jorgeasaurus/microsoft-mvp-agent (reference: " +
+            origin +
+            "/llms.txt and " +
+            origin +
+            "/SKILL.md). Verify Node 22+, clone and build it, wire the skill and MCP server only for my current client, then guide me through `mvp auth login`. After sign-in, list my last 5 MVP activities as a read-only check without changing anything.";
+
+          s2Card.style.display = "none";
+
+          s3Title.textContent = "2. Sign in normally & confirm read-only check";
+          s3Meta.textContent = "OS KEYCHAIN ONLY · READ-ONLY";
+          s3Desc.textContent = isWin
+            ? "When Edge or Chrome opens, sign in to mvp.microsoft.com directly. Your session stays in Windows DPAPI—never pasted into chat. You can also test a draft anytime with:"
+            : "When Edge or Chrome opens, sign in to mvp.microsoft.com directly. Your session stays in macOS Keychain / Secret Service—never pasted into chat. You can also test a draft anytime with:";
+          s3Lang.textContent = "prompt";
+          s3Code.classList.add("prompt-pre");
+          s3Code.textContent =
+            "Audit my recent public blog posts against my MVP profile and prepare a dry-run preview. Wait for my approval before saving.";
+          return;
+        }
+
+        s2Card.style.display = "";
+        s1Code.classList.remove("prompt-pre");
+        s1Title.textContent = "1. Install & sign in";
+        s1Meta.textContent = isWin ? "~1 MIN · POWERSHELL" : "~1 MIN · BASH";
+        s1Desc.textContent = isWin
+          ? "Downloads the tool, builds locally, and opens Edge or Chrome once so you sign in normally. Your session stays in Windows DPAPI—never pasted into chat."
+          : "Downloads the tool, builds locally, and opens Edge or Chrome once so you sign in normally. Your session stays in macOS Keychain / Secret Service—never pasted into chat.";
+        s1Lang.textContent = isWin ? "powershell" : "bash";
+        s1Code.textContent = isWin
+          ? "git clone https://github.com/jorgeasaurus/microsoft-mvp-agent.git\ncd microsoft-mvp-agent\nnpm install\nnpm run build\nnpm link\nmvp auth login"
+          : "git clone https://github.com/jorgeasaurus/microsoft-mvp-agent.git\ncd microsoft-mvp-agent\nnpm install && npm run build && npm link\nmvp auth login";
+
+        s2Meta.textContent = "30 SEC · CREATES DIRS AUTOMATICALLY";
+        s2Lang.textContent = isWin ? "powershell" : "bash";
+
+        if (state.client === "claude") {
+          s2Title.textContent = "2. Connect Claude Code";
+          s2Desc.textContent = "Wires the safe MVP workflow and MCP tools for Claude Code only.";
+          s2Code.textContent = isWin
+            ? '$d = "$env:USERPROFILE\\.claude\\skills"; mkdir $d -Force | Out-Null\nNew-Item -ItemType Junction -Force "$d\\microsoft-mvp" -Target "$PWD\\skills\\microsoft-mvp" | Out-Null\nclaude mcp add -s user microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"'
+            : 'mkdir -p ~/.claude/skills\nln -sfn "$PWD/skills/microsoft-mvp" ~/.claude/skills/microsoft-mvp\nclaude mcp add -s user microsoft-mvp -- node "$PWD/dist/mcp/server.js"';
+        } else if (state.client === "codex") {
+          s2Title.textContent = "2. Connect Codex";
+          s2Desc.textContent = "Wires the safe MVP workflow and MCP tools for Codex only.";
+          s2Code.textContent = isWin
+            ? '$d = "$env:USERPROFILE\\.codex\\skills"; mkdir $d -Force | Out-Null\nNew-Item -ItemType Junction -Force "$d\\microsoft-mvp" -Target "$PWD\\skills\\microsoft-mvp" | Out-Null\ncodex mcp add microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"'
+            : 'mkdir -p ~/.codex/skills\nln -sfn "$PWD/skills/microsoft-mvp" ~/.codex/skills/microsoft-mvp\ncodex mcp add microsoft-mvp -- node "$PWD/dist/mcp/server.js"';
+        } else if (state.client === "all") {
+          s2Title.textContent = "2. Connect Claude Code, Codex & Antigravity";
+          s2Desc.textContent = "Creates any missing skills folders automatically and registers MCP for Claude Code and Codex.";
+          s2Code.textContent = isWin
+            ? 'foreach ($c in ".agents",".claude",".codex") {\n  $d = "$env:USERPROFILE\\$c\\skills"; mkdir $d -Force | Out-Null\n  New-Item -ItemType Junction -Force "$d\\microsoft-mvp" -Target "$PWD\\skills\\microsoft-mvp" | Out-Null\n}\nclaude mcp add -s user microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"\ncodex mcp add microsoft-mvp -- node "$PWD\\dist\\mcp\\server.js"'
+            : 'for c in .agents .claude .codex; do\n  mkdir -p ~/$c/skills && ln -sfn "$PWD/skills/microsoft-mvp" ~/$c/skills/microsoft-mvp\ndone\nclaude mcp add -s user microsoft-mvp -- node "$PWD/dist/mcp/server.js"\ncodex mcp add microsoft-mvp -- node "$PWD/dist/mcp/server.js"';
+        } else {
+          s2Title.textContent = "2. Verify your login";
+          s2Meta.textContent = "NO AI CLIENT NEEDED";
+          s2Desc.textContent = "Confirm your Microsoft MVP session is stored and ready.";
+          s2Code.textContent = "mvp auth status\nmvp profile";
+        }
+
+        if (state.client === "cli") {
+          s3Title.textContent = "3. List your recent activities";
+          s3Meta.textContent = "FIRST WIN · READ-ONLY";
+          s3Desc.textContent = "Run a safe read-only search to confirm everything works before drafting any new activity.";
+          s3Lang.textContent = isWin ? "powershell" : "bash";
+          s3Code.classList.remove("prompt-pre");
+          s3Code.textContent = "mvp search --limit 5";
+        } else {
+          const clientLabel =
+            state.client === "claude"
+              ? "Claude Code"
+              : state.client === "codex"
+                ? "Codex"
+                : "your AI assistant";
+          s3Title.textContent = "3. Try a safe read-only check";
+          s3Meta.textContent = "FIRST WIN · READ-ONLY";
+          s3Desc.textContent =
+            "Paste this into " +
+            clientLabel +
+            " to confirm everything works. Nothing on your MVP profile is created or modified.";
+          s3Lang.textContent = "prompt";
+          s3Code.classList.add("prompt-pre");
+          s3Code.textContent =
+            "Check my Microsoft MVP login status and show my last 5 logged activities. Don't change anything.";
+        }
+      }
+
+      document.querySelectorAll("[data-picker]").forEach((group) => {
+        group.addEventListener("click", (e) => {
+          const btn = e.target.closest("button[data-value]");
+          if (!btn) return;
+          state[group.dataset.picker] = btn.dataset.value;
+          render();
+        });
+      });
+
+      render();
+    })();
+  </script>
   <script>
     window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
   </script>
