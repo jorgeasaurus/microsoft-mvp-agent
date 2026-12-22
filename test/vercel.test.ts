@@ -493,6 +493,16 @@ describe("Vercel Landing Page, /api/metadata & Contract Parity", () => {
     assert.ok(docsHtml.includes('data-hash="self-hosting"'));
     assert.ok(docsHtml.includes("https://github.com/jorgeasaurus/microsoft-mvp-agent"));
 
+    // Open Graph & Twitter social card tags + valid 1200x630 PNG asset
+    assert.ok(html.includes('property="og:image" content="https://mvp.jorgeasaur.us/og-image.png"'));
+    assert.ok(html.includes('name="twitter:card" content="summary_large_image"'));
+    assert.ok(docsHtml.includes('property="og:image" content="https://mvp.jorgeasaur.us/og-image.png"'));
+    assert.ok(docsHtml.includes('name="twitter:card" content="summary_large_image"'));
+    const ogPng = fs.readFileSync(path.join(repoRoot, "public/og-image.png"));
+    assert.equal(ogPng.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert.equal(ogPng.readUInt32BE(16), 1200);
+    assert.equal(ogPng.readUInt32BE(20), 630);
+
     // Vercel Web Analytics script on both public pages (omitted on /login)
     assert.ok(html.includes('/_vercel/insights/script.js'));
     assert.ok(docsHtml.includes('/_vercel/insights/script.js'));
