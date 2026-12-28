@@ -93,6 +93,7 @@ Deploy the stateless Streamable HTTP MCP server (`/mcp` → `api/mcp.ts`) + encr
    # Optional: keep remote deletes disabled (default: false)
    # ALLOW_REMOTE_DELETE=false
    ```
+   **Rotating `MCP_API_KEY`:** For planned zero-downtime rotation, set `MCP_API_KEY_PREVIOUS` (minimum 32 bytes when set) to the old key and `MCP_API_KEY` to the new key, redeploy production from `main`, update clients, then remove `MCP_API_KEY_PREVIOUS` and redeploy. For compromise or incident rotation, replace `MCP_API_KEY` immediately and do **not** set `MCP_API_KEY_PREVIOUS`.
 3. **Deploy:**
    ```bash
    vercel --prod

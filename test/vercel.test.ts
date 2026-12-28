@@ -28,6 +28,7 @@ import {
   handleMetadataRequest,
   resetPublicMetadataCache,
   resetRateLimits,
+  verifyBearerApiKey,
 } from "../dist/vercel/handlers.js";
 import { makeFakeJwt } from "./fake-tokens.ts";
 
@@ -40,6 +41,7 @@ const LIVE_SITECONTENT = JSON.parse(
 );
 
 const API_KEY = "test-vercel-mcp-api-key-super-secret";
+const PREVIOUS_API_KEY = "test-vercel-mcp-api-key-previous-secret";
 const ENC_KEY_HEX = crypto.randomBytes(32).toString("hex");
 
 function makeSession(): StoredSession {
@@ -360,6 +362,129 @@ describe("Vercel Streamable HTTP MCP & Remote Auth Routes", () => {
     assert.equal(completeJson.loggedIn, true);
     assert.equal(completeJson.status.upn, "web-login@example.com");
     assert.equal(completeJson.status.userProfileId, 5555);
+  });
+
+  it("supports dual-key rotation via MCP_API_KEY_PREVIOUS across all authenticated routes", async () => {
+    resetRateLimits();
+    const store = new MemorySessionStore();
+    const pkceStore = new MemoryPkceStateStore();
+    const wrongKeySameLength = "x".repeat(API_KEY.length);
+
+    // verifyBearerApiKey unit checks
+    const makeAuthReq = (token: string) =>
+      new Request("https://mvp.vercel.app/api/mcp", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+    // Previous key unset behaves exactly as before
+    assert.equal(verifyBearerApiKey(makeAuthReq(API_KEY), API_KEY), true);
+    assert.equal(verifyBearerApiKey(makeAuthReq(PREVIOUS_API_KEY), API_KEY), false);
+    assert.equal(verifyBearerApiKey(makeAuthReq(wrongKeySameLength), API_KEY), false);
+
+    // Previous key set accepts both current and previous keys, rejects wrong/short/empty keys
+    assert.equal(verifyBearerApiKey(makeAuthReq(API_KEY), API_KEY, PREVIOUS_API_KEY), true);
+    assert.equal(verifyBearerApiKey(makeAuthReq(PREVIOUS_API_KEY), API_KEY, PREVIOUS_API_KEY), true);
+    assert.equal(verifyBearerApiKey(makeAuthReq(API_KEY), API_KEY, API_KEY), true);
+    assert.equal(verifyBearerApiKey(makeAuthReq(wrongKeySameLength), API_KEY, PREVIOUS_API_KEY), false);
+    assert.equal(verifyBearerApiKey(makeAuthReq("short-wrong-key"), API_KEY, PREVIOUS_API_KEY), false);
+    assert.equal(verifyBearerApiKey(makeAuthReq(API_KEY), API_KEY, ""), false);
+    assert.equal(verifyBearerApiKey(makeAuthReq(API_KEY), API_KEY, "too-short"), false);
+    // Comma-separated keys inside MCP_API_KEY are not split
+    assert.equal(verifyBearerApiKey(makeAuthReq(API_KEY), `${API_KEY},${PREVIOUS_API_KEY}`), false);
+
+    // createDepsFromEnv: unset vs valid vs empty/whitespace/short MCP_API_KEY_PREVIOUS
+    const baseEnv = {
+      MCP_API_KEY: API_KEY,
+      SESSION_ENCRYPTION_KEY: ENC_KEY_HEX,
+      UPSTASH_REDIS_REST_URL: "https://mock.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: "tok",
+    };
+    const singleDeps = createDepsFromEnv(baseEnv);
+    assert.equal(singleDeps.apiKey, API_KEY);
+    assert.equal(singleDeps.previousApiKey, undefined);
+
+    const dualDepsFromEnv = createDepsFromEnv({
+      ...baseEnv,
+      MCP_API_KEY_PREVIOUS: `  ${PREVIOUS_API_KEY}  `,
+    });
+    assert.equal(dualDepsFromEnv.apiKey, API_KEY);
+    assert.equal(dualDepsFromEnv.previousApiKey, PREVIOUS_API_KEY);
+
+    for (const invalidPrev of ["", "   ", "too-short", "a".repeat(31)]) {
+      assert.throws(
+        () =>
+          createDepsFromEnv({
+            ...baseEnv,
+            MCP_API_KEY_PREVIOUS: invalidPrev,
+          }),
+        RemoteConfigError
+      );
+    }
+
+    const dualDeps = {
+      store,
+      pkceStore,
+      apiKey: API_KEY,
+      previousApiKey: PREVIOUS_API_KEY,
+    };
+
+    // /api/mcp accepts current and previous keys, rejects wrong key
+    const makeMcpReq = (token: string, id: number) =>
+      new Request("https://mvp.vercel.app/api/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method: "tools/list",
+          params: {},
+        }),
+      });
+
+    assert.equal((await handleMcpRequest(makeMcpReq(PREVIOUS_API_KEY, 1), dualDeps)).status, 200);
+    assert.equal((await handleMcpRequest(makeMcpReq(API_KEY, 2), dualDeps)).status, 200);
+    assert.equal((await handleMcpRequest(makeMcpReq(wrongKeySameLength, 3), dualDeps)).status, 401);
+    assert.equal(
+      (await handleMcpRequest(makeMcpReq(PREVIOUS_API_KEY, 4), { store, apiKey: API_KEY })).status,
+      401
+    );
+
+    // /api/auth/push accepts current and previous keys, rejects wrong key
+    const makePushReq = (token: string) =>
+      new Request("https://mvp.vercel.app/api/auth/push", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(makeSession()),
+      });
+
+    assert.equal((await handleAuthPushRequest(makePushReq(PREVIOUS_API_KEY), dualDeps)).status, 200);
+    assert.equal((await handleAuthPushRequest(makePushReq(API_KEY), dualDeps)).status, 200);
+    assert.equal((await handleAuthPushRequest(makePushReq(wrongKeySameLength), dualDeps)).status, 401);
+
+    // /api/auth/login POST accepts current and previous keys, rejects wrong key
+    const makeLoginReq = (token: string) =>
+      new Request("https://mvp.vercel.app/api/auth/login", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ action: "start" }),
+      });
+
+    assert.equal((await handleAuthLoginRequest(makeLoginReq(PREVIOUS_API_KEY), dualDeps)).status, 200);
+    assert.equal((await handleAuthLoginRequest(makeLoginReq(API_KEY), dualDeps)).status, 200);
+    assert.equal((await handleAuthLoginRequest(makeLoginReq(wrongKeySameLength), dualDeps)).status, 401);
+
+    resetRateLimits();
   });
 });
 
