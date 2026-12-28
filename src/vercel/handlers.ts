@@ -95,6 +95,7 @@ export interface VercelHandlerDeps {
   store: SessionStore;
   pkceStore?: PkceStateStore;
   apiKey: string;
+  previousApiKey?: string;
   allowDelete?: boolean;
   confirmationSecret?: string | Buffer;
   fetchImpl?: typeof fetch;
@@ -127,20 +128,49 @@ function jsonResponse(
   });
 }
 
+function timingSafeEqualBuffers(supplied: Buffer, expected: Buffer): boolean {
+  const sameLength = supplied.length === expected.length;
+  const eq = crypto.timingSafeEqual(sameLength ? supplied : expected, expected);
+  return sameLength && eq;
+}
+
 export function verifyBearerApiKey(
   request: Request,
-  expectedApiKey: string
+  expectedApiKey: string,
+  previousApiKey?: string
 ): boolean {
-  if (!expectedApiKey || Buffer.byteLength(expectedApiKey, "utf8") < MIN_API_KEY_BYTES) {
+  if (
+    !expectedApiKey ||
+    !expectedApiKey.trim() ||
+    Buffer.byteLength(expectedApiKey, "utf8") < MIN_API_KEY_BYTES
+  ) {
     return false;
   }
+
+  const expectedKeys = [expectedApiKey];
+  if (previousApiKey !== undefined) {
+    if (
+      !previousApiKey ||
+      !previousApiKey.trim() ||
+      Buffer.byteLength(previousApiKey, "utf8") < MIN_API_KEY_BYTES
+    ) {
+      return false;
+    }
+    expectedKeys.push(previousApiKey);
+  }
+
   const authHeader = request.headers.get("authorization") ?? "";
   if (!authHeader.startsWith("Bearer ")) return false;
   const supplied = authHeader.slice("Bearer ".length).trim();
-  const a = Buffer.from(supplied, "utf8");
-  const b = Buffer.from(expectedApiKey, "utf8");
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+  const suppliedBuf = Buffer.from(supplied, "utf8");
+
+  let matched = 0;
+  for (const key of expectedKeys) {
+    matched |= timingSafeEqualBuffers(suppliedBuf, Buffer.from(key, "utf8"))
+      ? 1
+      : 0;
+  }
+  return matched > 0;
 }
 
 export function createDepsFromEnv(
@@ -155,6 +185,21 @@ export function createDepsFromEnv(
       `Remote MCP authentication key must be at least ${MIN_API_KEY_BYTES} bytes.`
     );
   }
+  let previousApiKey: string | undefined;
+  if (env.MCP_API_KEY_PREVIOUS !== undefined) {
+    const trimmedPrevious = env.MCP_API_KEY_PREVIOUS.trim();
+    if (!trimmedPrevious) {
+      throw new RemoteConfigError(
+        "Previous remote MCP authentication key must not be empty when set."
+      );
+    }
+    if (Buffer.byteLength(trimmedPrevious, "utf8") < MIN_API_KEY_BYTES) {
+      throw new RemoteConfigError(
+        `Previous remote MCP authentication key must be at least ${MIN_API_KEY_BYTES} bytes.`
+      );
+    }
+    previousApiKey = trimmedPrevious;
+  }
   const store = createRemoteStoreFromEnv(env);
   const confirmSecret = env.SESSION_ENCRYPTION_KEY
     ? crypto
@@ -166,6 +211,7 @@ export function createDepsFromEnv(
     store,
     pkceStore: store,
     apiKey,
+    ...(previousApiKey !== undefined ? { previousApiKey } : {}),
     allowDelete: env.ALLOW_REMOTE_DELETE === "true",
     confirmationSecret: confirmSecret,
   };
@@ -189,7 +235,7 @@ export async function handleMcpRequest(
   const limited = checkRateLimit(request, "mcp", 60);
   if (limited) return limited;
 
-  if (!verifyBearerApiKey(request, deps.apiKey)) {
+  if (!verifyBearerApiKey(request, deps.apiKey, deps.previousApiKey)) {
     return jsonResponse(
       { error: "UNAUTHORIZED", message: "Valid Bearer MCP_API_KEY required." },
       401
@@ -232,7 +278,7 @@ export async function handleAuthPushRequest(
   }
   const limited = checkRateLimit(request, "auth_push", 20);
   if (limited) return limited;
-  if (!verifyBearerApiKey(request, deps.apiKey)) {
+  if (!verifyBearerApiKey(request, deps.apiKey, deps.previousApiKey)) {
     return jsonResponse(
       { error: "UNAUTHORIZED", message: "Valid Bearer MCP_API_KEY required." },
       401
@@ -428,7 +474,7 @@ export async function handleAuthLoginRequest(
   const limited = checkRateLimit(request, "auth_login", 20);
   if (limited) return limited;
 
-  if (!verifyBearerApiKey(request, deps.apiKey)) {
+  if (!verifyBearerApiKey(request, deps.apiKey, deps.previousApiKey)) {
     return jsonResponse(
       { error: "UNAUTHORIZED", message: "Valid Bearer MCP_API_KEY required." },
       401
