@@ -6,6 +6,7 @@ import {
   buildPkceAuthRequest,
   captureAuthCodeManually,
   captureAuthCodeViaBrowserCdp,
+  parseJsonSafe,
 } from "../core/auth.js";
 import { MvpApiClient, MvpApiError } from "../core/client.js";
 import { EXIT_CODES } from "../core/constants.js";
@@ -258,10 +259,18 @@ async function main(): Promise<void> {
         redirect: "error",
         signal: AbortSignal.timeout(15_000),
       });
-      const body = (await res.json()) as Record<string, unknown>;
+      const body = await parseJsonSafe(res);
       if (!res.ok) {
         throw new Error(
           `Remote auth push failed (HTTP ${res.status}): ${String(body.message ?? body.error ?? "unknown")}`
+        );
+      }
+      if (
+        typeof body.error === "string" &&
+        body.error.startsWith("Non-JSON response")
+      ) {
+        throw new Error(
+          `Remote auth push failed (HTTP ${res.status}): ${body.error}`
         );
       }
       return body;
@@ -277,10 +286,18 @@ async function main(): Promise<void> {
         redirect: "error",
         signal: AbortSignal.timeout(15_000),
       });
-      const body = (await res.json()) as Record<string, unknown>;
+      const body = await parseJsonSafe(res);
       if (!res.ok) {
         throw new Error(
           `Remote auth logout failed (HTTP ${res.status}): ${String(body.message ?? body.error ?? "unknown")}`
+        );
+      }
+      if (
+        typeof body.error === "string" &&
+        body.error.startsWith("Non-JSON response")
+      ) {
+        throw new Error(
+          `Remote auth logout failed (HTTP ${res.status}): ${body.error}`
         );
       }
       return body;

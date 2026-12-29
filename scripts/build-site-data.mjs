@@ -26,10 +26,21 @@ if (process.platform !== "win32") {
   }
 }
 
-// 1. Copy canonical SKILL.md
+// 1. Copy canonical SKILL.md and linked references/activity-rules.md
 const skillSrcPath = path.join(ROOT, "skills/microsoft-mvp/SKILL.md");
 const skillContent = fs.readFileSync(skillSrcPath, "utf8");
 fs.writeFileSync(path.join(PUBLIC_DIR, "SKILL.md"), skillContent);
+
+const activityRulesSrcPath = path.join(
+  ROOT,
+  "skills/microsoft-mvp/references/activity-rules.md"
+);
+const publicReferencesDir = path.join(PUBLIC_DIR, "references");
+fs.mkdirSync(publicReferencesDir, { recursive: true });
+fs.writeFileSync(
+  path.join(publicReferencesDir, "activity-rules.md"),
+  fs.readFileSync(activityRulesSrcPath, "utf8")
+);
 
 // 2. Extract exact MCP tools & annotations from compiled createMvpMcpServer()
 async function extractMcpTools() {

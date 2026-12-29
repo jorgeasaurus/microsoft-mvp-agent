@@ -20,6 +20,11 @@ export interface SessionStore {
   load(): StoredSession | null | Promise<StoredSession | null>;
   save(session: StoredSession): void | Promise<void>;
   clear(): void | Promise<void>;
+  /**
+   * Optional distributed lock for cross-instance refresh-token coordination.
+   * Returns an async release callback when acquired, or null if held by another instance.
+   */
+  acquireRefreshLock?(ttlMs?: number): Promise<(() => Promise<void>) | null>;
 }
 
 const DEFAULT_SERVICE = "microsoft-mvp-agent";
@@ -150,23 +155,48 @@ export class MacOsKeychainStore implements SessionStore {
 
 export type ExecPowerShellFn = (args: string[], input?: string) => string;
 
-function defaultExecPowerShell(args: string[], input?: string): string {
+function isEnoentError(err: unknown): boolean {
+  return (
+    err !== null &&
+    typeof err === "object" &&
+    "code" in err &&
+    (err as { code?: unknown }).code === "ENOENT"
+  );
+}
+
+export function execPowerShellWithFallback(
+  args: string[],
+  input?: string,
+  execFn: (bin: string, binArgs: string[], binInput?: string) => string = (
+    bin,
+    binArgs,
+    binInput
+  ) =>
+    execFileSync(bin, binArgs, {
+      encoding: "utf8",
+      input: binInput,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    })
+): string {
   // Prefer Windows PowerShell 5.1 (guaranteed built-in System.Security DPAPI), then pwsh 7+
   const binaries = ["powershell.exe", "pwsh.exe"];
   let lastErr: unknown;
   for (const bin of binaries) {
     try {
-      return execFileSync(bin, args, {
-        encoding: "utf8",
-        input,
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-      });
+      return execFn(bin, args, input);
     } catch (err) {
       lastErr = err;
+      if (!isEnoentError(err)) {
+        throw err;
+      }
     }
   }
   throw lastErr ?? new Error("Unable to invoke PowerShell for Windows DPAPI.");
+}
+
+function defaultExecPowerShell(args: string[], input?: string): string {
+  return execPowerShellWithFallback(args, input);
 }
 
 /**
