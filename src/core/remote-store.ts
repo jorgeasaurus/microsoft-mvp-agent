@@ -17,11 +17,36 @@ export interface PkceStateStore {
   consumePending(state: string): Promise<PkcePendingState | null>;
 }
 
+export interface RateLimitResult {
+  allowed: boolean;
+  count: number;
+  retryAfterSeconds: number;
+}
+
+export interface RateLimiter {
+  consume(
+    key: string,
+    limit: number,
+    windowMs: number
+  ): Promise<RateLimitResult>;
+}
+
 const AES_ALGO = "aes-256-gcm";
 const ENVELOPE_PREFIX = "v2";
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
 const REDIS_TIMEOUT_MS = 10_000;
+
+const RATE_LIMIT_LUA_SCRIPT = [
+  "local c = redis.call('INCR', KEYS[1])",
+  "if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end",
+  "local ttl = redis.call('TTL', KEYS[1])",
+  "if ttl < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) ttl = tonumber(ARGV[1]) end",
+  "return {c, ttl}",
+].join("\n");
+
+const RELEASE_LOCK_LUA_SCRIPT =
+  "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
 
 export class RemoteConfigError extends Error {
   constructor(message: string) {
@@ -102,13 +127,90 @@ export function decryptJson<T>(
   return JSON.parse(decrypted.toString("utf8")) as T;
 }
 
-export class UpstashRedisSessionStore implements SessionStore, PkceStateStore {
+async function executeUpstashCommand<T>(
+  restUrl: string,
+  restToken: string,
+  fetchImpl: typeof fetch,
+  command: Array<string | number>
+): Promise<T> {
+  const res = await fetchImpl(restUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${restToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(command),
+    signal: AbortSignal.timeout(REDIS_TIMEOUT_MS),
+  });
+  const text = await res.text();
+  let body: { result?: T; error?: string };
+  try {
+    body = JSON.parse(text) as { result?: T; error?: string };
+  } catch {
+    throw new Error(
+      `Upstash Redis returned non-JSON response (HTTP ${res.status}).`
+    );
+  }
+  if (!res.ok || body.error) {
+    throw new Error(
+      `Upstash Redis error (HTTP ${res.status}): ${body.error ?? "unknown"}`
+    );
+  }
+  return body.result as T;
+}
+
+export class UpstashRedisRateLimiter implements RateLimiter {
+  private readonly restUrl: string;
+  private readonly restToken: string;
+  private readonly prefix: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: {
+    restUrl: string;
+    restToken: string;
+    prefix?: string;
+    fetchImpl?: typeof fetch;
+  }) {
+    this.restUrl = options.restUrl.replace(/\/$/, "");
+    this.restToken = options.restToken;
+    this.prefix = options.prefix ?? "mvp:rl:";
+    this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  async consume(
+    key: string,
+    limit: number,
+    windowMs: number
+  ): Promise<RateLimitResult> {
+    const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
+    const redisKey = `${this.prefix}${key}`;
+    const result = await executeUpstashCommand<unknown>(
+      this.restUrl,
+      this.restToken,
+      this.fetchImpl,
+      ["EVAL", RATE_LIMIT_LUA_SCRIPT, 1, redisKey, windowSec]
+    );
+    const tuple = Array.isArray(result) ? result : [];
+    const count = Number(tuple[0] ?? 1);
+    const ttl = Number(tuple[1] ?? windowSec);
+    return {
+      allowed: count <= limit,
+      count,
+      retryAfterSeconds: Math.max(1, Number.isFinite(ttl) && ttl > 0 ? ttl : windowSec),
+    };
+  }
+}
+
+export class UpstashRedisSessionStore
+  implements SessionStore, PkceStateStore, RateLimiter
+{
   private readonly restUrl: string;
   private readonly restToken: string;
   private readonly key: Buffer;
   private readonly sessionKey: string;
   private readonly pkcePrefix: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly rateLimiter: UpstashRedisRateLimiter;
 
   constructor(options: {
     restUrl: string;
@@ -116,6 +218,7 @@ export class UpstashRedisSessionStore implements SessionStore, PkceStateStore {
     encryptionKey: string | Buffer;
     sessionKey?: string;
     pkcePrefix?: string;
+    rateLimitPrefix?: string;
     fetchImpl?: typeof fetch;
   }) {
     this.restUrl = options.restUrl.replace(/\/$/, "");
@@ -127,31 +230,21 @@ export class UpstashRedisSessionStore implements SessionStore, PkceStateStore {
     this.sessionKey = options.sessionKey ?? "mvp:session:default";
     this.pkcePrefix = options.pkcePrefix ?? "mvp:pkce:";
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.rateLimiter = new UpstashRedisRateLimiter({
+      restUrl: this.restUrl,
+      restToken: this.restToken,
+      prefix: options.rateLimitPrefix ?? "mvp:rl:",
+      fetchImpl: this.fetchImpl,
+    });
   }
 
   private async redisCommand<T>(command: Array<string | number>): Promise<T> {
-    const res = await this.fetchImpl(this.restUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${this.restToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(command),
-      signal: AbortSignal.timeout(REDIS_TIMEOUT_MS),
-    });
-    const text = await res.text();
-    let body: { result?: T; error?: string };
-    try {
-      body = JSON.parse(text) as { result?: T; error?: string };
-    } catch {
-      throw new Error(`Upstash Redis returned non-JSON response (HTTP ${res.status}).`);
-    }
-    if (!res.ok || body.error) {
-      throw new Error(
-        `Upstash Redis error (HTTP ${res.status}): ${body.error ?? "unknown"}`
-      );
-    }
-    return body.result as T;
+    return executeUpstashCommand<T>(
+      this.restUrl,
+      this.restToken,
+      this.fetchImpl,
+      command
+    );
   }
 
   async load(): Promise<StoredSession | null> {
@@ -177,6 +270,59 @@ export class UpstashRedisSessionStore implements SessionStore, PkceStateStore {
 
   async clear(): Promise<void> {
     await this.redisCommand(["DEL", this.sessionKey]);
+  }
+
+  async acquireRefreshLock(ttlMs = 25_000): Promise<(() => Promise<void>) | null> {
+    const lockKey = `${this.sessionKey}:refresh-lock`;
+    const token = crypto.randomBytes(16).toString("hex");
+    let acquired: string | null;
+    try {
+      acquired = await this.redisCommand<string | null>([
+        "SET",
+        lockKey,
+        token,
+        "PX",
+        Math.max(1000, Math.floor(ttlMs)),
+        "NX",
+      ]);
+    } catch (err) {
+      // If SET NX timed out after Redis accepted it, clean up our own token best-effort
+      await this.redisCommand([
+        "EVAL",
+        RELEASE_LOCK_LUA_SCRIPT,
+        1,
+        lockKey,
+        token,
+      ]).catch(() => {});
+      throw err;
+    }
+    if (acquired !== "OK") {
+      return null;
+    }
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      try {
+        await this.redisCommand([
+          "EVAL",
+          RELEASE_LOCK_LUA_SCRIPT,
+          1,
+          lockKey,
+          token,
+        ]);
+      } catch {
+        // Best-effort release; lock expires automatically via PX TTL
+      }
+    };
+  }
+
+  async consume(
+    key: string,
+    limit: number,
+    windowMs: number
+  ): Promise<RateLimitResult> {
+    return this.rateLimiter.consume(key, limit, windowMs);
   }
 
   async savePending(
@@ -217,6 +363,26 @@ export class MemoryPkceStateStore implements PkceStateStore {
     if (!entry || Date.now() > entry.exp) return null;
     return entry.value;
   }
+}
+
+export function createRateLimiterFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  fetchImpl: typeof fetch = fetch
+): UpstashRedisRateLimiter | null {
+  const restUrl = (env.UPSTASH_REDIS_REST_URL ?? env.KV_REST_API_URL ?? "").trim();
+  const restToken = (
+    env.UPSTASH_REDIS_REST_TOKEN ??
+    env.KV_REST_API_TOKEN ??
+    ""
+  ).trim();
+  if (!restUrl || !restToken) {
+    return null;
+  }
+  return new UpstashRedisRateLimiter({
+    restUrl,
+    restToken,
+    fetchImpl,
+  });
 }
 
 export function createRemoteStoreFromEnv(

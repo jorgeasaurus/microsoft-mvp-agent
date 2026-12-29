@@ -19,6 +19,7 @@ import {
   MacOsKeychainStore,
   WindowsDpapiSessionStore,
   createDefaultSessionStore,
+  execPowerShellWithFallback,
   type StoredSession,
 } from "../dist/core/keychain.js";
 import { makeFakeJwt } from "./fake-tokens.ts";
@@ -252,5 +253,37 @@ describe("Cross-Platform (Windows, macOS, Linux) Support", () => {
       fs.readFileSync(path.join(ROOT, "package.json"), "utf8")
     ) as { scripts: { build: string } };
     assert.ok(!pkg.scripts.build.includes("chmod"));
+  });
+
+  it("retries pwsh.exe only when powershell.exe fails with ENOENT (does not mask DPAPI decrypt errors)", () => {
+    const triedOnDecryptErr: string[] = [];
+    assert.throws(
+      () =>
+        execPowerShellWithFallback(["-Command", "test"], "payload", (bin) => {
+          triedOnDecryptErr.push(bin);
+          throw Object.assign(new Error("CryptographicException: Key not valid"), {
+            status: 1,
+          });
+        }),
+      /CryptographicException/
+    );
+    assert.deepEqual(triedOnDecryptErr, ["powershell.exe"]);
+
+    const triedOnEnoent: string[] = [];
+    const output = execPowerShellWithFallback(
+      ["-Command", "test"],
+      "payload",
+      (bin) => {
+        triedOnEnoent.push(bin);
+        if (bin === "powershell.exe") {
+          throw Object.assign(new Error("spawn powershell.exe ENOENT"), {
+            code: "ENOENT",
+          });
+        }
+        return "pwsh-ok";
+      }
+    );
+    assert.equal(output, "pwsh-ok");
+    assert.deepEqual(triedOnEnoent, ["powershell.exe", "pwsh.exe"]);
   });
 });

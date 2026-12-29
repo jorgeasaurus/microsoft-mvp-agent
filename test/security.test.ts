@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { AuthRequiredError, MvpAuthManager } from "../dist/core/auth.js";
+import {
+  AuthRequiredError,
+  MvpAuthManager,
+  buildCdpRedirectFetchPattern,
+  isMatchingRedirectUrl,
+} from "../dist/core/auth.js";
 import { MvpApiError } from "../dist/core/client.js";
-import { SPA_REFRESH_TOKEN_MAX_LIFETIME_MS } from "../dist/core/constants.js";
+import {
+  MVP_PORTAL_ORIGIN,
+  SPA_REFRESH_TOKEN_MAX_LIFETIME_MS,
+} from "../dist/core/constants.js";
 import { MemorySessionStore } from "../dist/core/keychain.js";
 import { redactObject, redactSecrets } from "../dist/core/redact.js";
 import { makeFakeJwt } from "./fake-tokens.ts";
@@ -34,6 +42,96 @@ describe("Secret Redaction & Zero-Leak Guarantees", () => {
     assert.ok(!clean.includes(altRt2));
     assert.ok(!clean.includes(FAKE_VERIFIER));
     assert.ok(!clean.includes("secret_auth_code"));
+  });
+
+  it("redacts MCP_API_KEY_PREVIOUS, previousApiKey, UPSTASH_REDIS_REST_TOKEN, and KV_REST_API_TOKEN in strings and objects", () => {
+    const prevKey = ["prev", "key", "test", "value", "987654"].join("-");
+    const upstashTok = ["upstash", "rest", "token", "test", "123456"].join("-");
+    const kvTok = ["kv", "rest", "api", "token", "test", "654321"].join("-");
+
+    const dirty = [
+      `MCP_API_KEY_PREVIOUS=${prevKey}`,
+      `previousApiKey="${prevKey}"`,
+      `UPSTASH_REDIS_REST_TOKEN=${upstashTok}`,
+      `KV_REST_API_TOKEN="${kvTok}"`,
+    ].join(" ");
+    const cleanStr = redactSecrets(dirty);
+    assert.ok(!cleanStr.includes(prevKey));
+    assert.ok(!cleanStr.includes(upstashTok));
+    assert.ok(!cleanStr.includes(kvTok));
+
+    const cleanObj = redactObject({
+      mcp_api_key_previous: prevKey,
+      previousApiKey: prevKey,
+      upstash_redis_rest_token: upstashTok,
+      kv_rest_api_token: kvTok,
+      safeField: "visible",
+    });
+    assert.equal(cleanObj.mcp_api_key_previous, "[REDACTED]");
+    assert.equal(cleanObj.previousApiKey, "[REDACTED]");
+    assert.equal(cleanObj.upstash_redis_rest_token, "[REDACTED]");
+    assert.equal(cleanObj.kv_rest_api_token, "[REDACTED]");
+    assert.equal(cleanObj.safeField, "visible");
+  });
+
+  it("enforces exact origin matching and trailing-slash Fetch pattern for CDP redirect capture", () => {
+    assert.equal(
+      buildCdpRedirectFetchPattern(MVP_PORTAL_ORIGIN),
+      "https://mvp.microsoft.com/*"
+    );
+    assert.equal(
+      buildCdpRedirectFetchPattern(`${MVP_PORTAL_ORIGIN}/`),
+      "https://mvp.microsoft.com/*"
+    );
+
+    assert.equal(
+      isMatchingRedirectUrl(
+        "https://mvp.microsoft.com/#code=abc123&state=xyz",
+        MVP_PORTAL_ORIGIN
+      ),
+      true
+    );
+    assert.equal(
+      isMatchingRedirectUrl(
+        "https://mvp.microsoft.com/#state=xyz&code=abc123",
+        MVP_PORTAL_ORIGIN
+      ),
+      true
+    );
+    assert.equal(
+      isMatchingRedirectUrl(
+        "https://mvp.microsoft.com/#error=access_denied",
+        MVP_PORTAL_ORIGIN
+      ),
+      true
+    );
+
+    // Lookalike host prefix, wrong scheme, wrong port, or missing fragment params must be rejected
+    assert.equal(
+      isMatchingRedirectUrl(
+        "https://mvp.microsoft.com.attacker.test/#code=abc123&state=xyz",
+        MVP_PORTAL_ORIGIN
+      ),
+      false
+    );
+    assert.equal(
+      isMatchingRedirectUrl(
+        "http://mvp.microsoft.com/#code=abc123&state=xyz",
+        MVP_PORTAL_ORIGIN
+      ),
+      false
+    );
+    assert.equal(
+      isMatchingRedirectUrl(
+        "https://mvp.microsoft.com:8443/#code=abc123&state=xyz",
+        MVP_PORTAL_ORIGIN
+      ),
+      false
+    );
+    assert.equal(
+      isMatchingRedirectUrl("https://mvp.microsoft.com/profile", MVP_PORTAL_ORIGIN),
+      false
+    );
   });
 
   it("preserves legitimate activity prose and normal URL query parameters in redactObject (M5)", () => {

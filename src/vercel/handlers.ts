@@ -11,8 +11,10 @@ import { MetadataCache } from "../core/metadata.js";
 import { redactObject, safeErrorMessage } from "../core/redact.js";
 import {
   RemoteConfigError,
+  createRateLimiterFromEnv,
   createRemoteStoreFromEnv,
   type PkceStateStore,
+  type RateLimiter,
 } from "../core/remote-store.js";
 import { createMvpMcpServer } from "../mcp/server.js";
 
@@ -27,9 +29,11 @@ interface RateLimitBucket {
 }
 
 const rateLimitBuckets = new Map<string, RateLimitBucket>();
+let sharedMetadataRateLimiter: RateLimiter | null | undefined;
 
 export function resetRateLimits(): void {
   rateLimitBuckets.clear();
+  sharedMetadataRateLimiter = undefined;
 }
 
 function getClientIp(request: Request): string {
@@ -42,14 +46,32 @@ function getClientIp(request: Request): string {
   return "local";
 }
 
-function checkRateLimit(
-  request: Request,
-  scope: string,
+function isRateLimiter(value: unknown): value is RateLimiter {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof (value as { consume?: unknown }).consume === "function"
+  );
+}
+
+function rateLimitedResponse(retryAfterSeconds: number): Response {
+  return jsonResponse(
+    {
+      error: "RATE_LIMITED",
+      message: "Too many requests. Retry shortly.",
+      retryAfterSeconds,
+    },
+    429,
+    { "Retry-After": String(retryAfterSeconds) }
+  );
+}
+
+function checkRateLimitInMemory(
+  key: string,
   limit: number,
-  windowMs = RATE_LIMIT_WINDOW_MS
+  windowMs: number
 ): Response | null {
   const now = Date.now();
-  const key = `${scope}:${getClientIp(request)}`;
   const existing = rateLimitBuckets.get(key);
 
   if (!existing || now >= existing.resetAt) {
@@ -72,17 +94,39 @@ function checkRateLimit(
       1,
       Math.ceil((existing.resetAt - now) / 1000)
     );
-    return jsonResponse(
-      {
-        error: "RATE_LIMITED",
-        message: "Too many requests. Retry shortly.",
-        retryAfterSeconds,
-      },
-      429,
-      { "Retry-After": String(retryAfterSeconds) }
-    );
+    return rateLimitedResponse(retryAfterSeconds);
   }
   return null;
+}
+
+async function checkRateLimit(
+  request: Request,
+  scope: string,
+  limit: number,
+  options?: {
+    windowMs?: number;
+    rateLimiter?: RateLimiter;
+    fallbackOnError?: boolean;
+  }
+): Promise<Response | null> {
+  const windowMs = options?.windowMs ?? RATE_LIMIT_WINDOW_MS;
+  const key = `${scope}:${getClientIp(request)}`;
+
+  if (options?.rateLimiter) {
+    try {
+      const result = await options.rateLimiter.consume(key, limit, windowMs);
+      if (!result.allowed) {
+        return rateLimitedResponse(result.retryAfterSeconds);
+      }
+      return null;
+    } catch (err) {
+      if (!options.fallbackOnError) {
+        throw err;
+      }
+    }
+  }
+
+  return checkRateLimitInMemory(key, limit, windowMs);
 }
 
 let sharedPublicMetadataCache: MetadataCache | null = null;
@@ -94,6 +138,7 @@ export function resetPublicMetadataCache(): void {
 export interface VercelHandlerDeps {
   store: SessionStore;
   pkceStore?: PkceStateStore;
+  rateLimiter?: RateLimiter;
   apiKey: string;
   previousApiKey?: string;
   allowDelete?: boolean;
@@ -210,11 +255,16 @@ export function createDepsFromEnv(
   return {
     store,
     pkceStore: store,
+    rateLimiter: store,
     apiKey,
     ...(previousApiKey !== undefined ? { previousApiKey } : {}),
     allowDelete: env.ALLOW_REMOTE_DELETE === "true",
     confirmationSecret: confirmSecret,
   };
+}
+
+function resolveDepsRateLimiter(deps: VercelHandlerDeps): RateLimiter | undefined {
+  return deps.rateLimiter ?? (isRateLimiter(deps.store) ? deps.store : undefined);
 }
 
 export async function handleMcpRequest(
@@ -232,7 +282,9 @@ export async function handleMcpRequest(
     );
   }
 
-  const limited = checkRateLimit(request, "mcp", 60);
+  const limited = await checkRateLimit(request, "mcp", 60, {
+    rateLimiter: resolveDepsRateLimiter(deps),
+  });
   if (limited) return limited;
 
   if (!verifyBearerApiKey(request, deps.apiKey, deps.previousApiKey)) {
@@ -276,7 +328,9 @@ export async function handleAuthPushRequest(
       Allow: "POST, DELETE",
     });
   }
-  const limited = checkRateLimit(request, "auth_push", 20);
+  const limited = await checkRateLimit(request, "auth_push", 20, {
+    rateLimiter: resolveDepsRateLimiter(deps),
+  });
   if (limited) return limited;
   if (!verifyBearerApiKey(request, deps.apiKey, deps.previousApiKey)) {
     return jsonResponse(
@@ -376,6 +430,17 @@ const LOGIN_PAGE_HTML = `<!doctype html>
     const authLinkWrap = document.getElementById("authLinkWrap");
     const authLink = document.getElementById("authLink");
 
+    async function parseJsonSafe(res) {
+      const text = await res.text();
+      if (!text) return {};
+      try {
+        const parsed = JSON.parse(text);
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch {
+        return { error: "Non-JSON response (HTTP " + res.status + ")" };
+      }
+    }
+
     async function postLogin(payload) {
       const res = await fetch("/api/auth/login", {
         method: "POST",
@@ -385,8 +450,11 @@ const LOGIN_PAGE_HTML = `<!doctype html>
         },
         body: JSON.stringify(payload),
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (!res.ok) throw new Error(json.message || json.error || ("HTTP " + res.status));
+      if (typeof json.error === "string" && json.error.indexOf("Non-JSON response") === 0) {
+        throw new Error(json.error);
+      }
       return json;
     }
 
@@ -471,7 +539,9 @@ export async function handleAuthLoginRequest(
     });
   }
 
-  const limited = checkRateLimit(request, "auth_login", 20);
+  const limited = await checkRateLimit(request, "auth_login", 20, {
+    rateLimiter: resolveDepsRateLimiter(deps),
+  });
   if (limited) return limited;
 
   if (!verifyBearerApiKey(request, deps.apiKey, deps.previousApiKey)) {
@@ -590,12 +660,28 @@ export async function handleAuthLoginRequest(
 
 export async function handleMetadataRequest(
   request: Request,
-  options?: { fetchImpl?: typeof fetch; ttlMs?: number }
+  options?: {
+    fetchImpl?: typeof fetch;
+    ttlMs?: number;
+    rateLimiter?: RateLimiter;
+  }
 ): Promise<Response> {
   if (request.method !== "GET") {
     return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405, { Allow: "GET" });
   }
-  const limited = checkRateLimit(request, "metadata", 60);
+  let rateLimiter = options?.rateLimiter;
+  let fallbackOnError = false;
+  if (!rateLimiter && !options?.fetchImpl) {
+    if (sharedMetadataRateLimiter === undefined) {
+      sharedMetadataRateLimiter = createRateLimiterFromEnv(process.env);
+    }
+    rateLimiter = sharedMetadataRateLimiter ?? undefined;
+    fallbackOnError = true;
+  }
+  const limited = await checkRateLimit(request, "metadata", 60, {
+    rateLimiter,
+    fallbackOnError,
+  });
   if (limited) return limited;
   const url = new URL(request.url);
   if (url.search && url.search.length > 0) {

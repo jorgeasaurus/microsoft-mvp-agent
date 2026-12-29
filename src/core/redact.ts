@@ -13,7 +13,7 @@ const ERROR_SECRET_PATTERNS: RegExp[] = [
   // Authorization Bearer headers
   /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   // Key-value token leaks in JSON, query strings, argv, or logs (snake_case & camelCase)
-  /((?:refresh|access|id|mvpAccess|graphAccess)_?token|code_?verifier|authorization_?code|client_?secret|api_?key|session_?encryption_?key)\s*["']?\s*[:=]\s*["']?[^\s"',}&;]+/gi,
+  /((?:refresh|access|id|mvpAccess|graphAccess|upstash_?redis_?rest|kv_?rest_?api)_?token|code_?verifier|authorization_?code|client_?secret|(?:mcp_?)?api_?key(?:_?previous)?|previous_?api_?key|session_?encryption_?key)\s*["']?\s*[:=]\s*["']?[^\s"',}&;]+/gi,
   // OAuth fragment or query code/tokens in redirect URLs
   /(#|[?&])(code|id_token|access_token|refresh_token)=[^&\s"']+/gi,
 ];
@@ -35,6 +35,15 @@ const SENSITIVE_OBJECT_KEYS = new Set([
   "api_key",
   "apikey",
   "mcp_api_key",
+  "mcpapikey",
+  "mcp_api_key_previous",
+  "mcpapikeyprevious",
+  "previous_api_key",
+  "previousapikey",
+  "upstash_redis_rest_token",
+  "upstashredisresttoken",
+  "kv_rest_api_token",
+  "kvrestapitoken",
   "session_encryption_key",
   "sessionencryptionkey",
 ]);

@@ -13,7 +13,9 @@ import { MemorySessionStore, type StoredSession } from "../dist/core/keychain.js
 import {
   MemoryPkceStateStore,
   RemoteConfigError,
+  UpstashRedisRateLimiter,
   UpstashRedisSessionStore,
+  createRateLimiterFromEnv,
   decryptJson,
   encryptJson,
   parseEncryptionKey,
@@ -678,7 +680,7 @@ describe("Vercel Landing Page, /api/metadata & Contract Parity", () => {
       assert.ok(llms.includes(typeName), `Missing type '${typeName}' in public/llms.txt`);
     }
 
-    // Verify public/SKILL.md matches canonical skills/microsoft-mvp/SKILL.md
+    // Verify public/SKILL.md and public/references/activity-rules.md match canonical skills/
     const srcSkill = fs.readFileSync(
       path.join(repoRoot, "skills/microsoft-mvp/SKILL.md"),
       "utf8"
@@ -688,6 +690,16 @@ describe("Vercel Landing Page, /api/metadata & Contract Parity", () => {
       "utf8"
     );
     assert.equal(pubSkill, srcSkill);
+
+    const srcRules = fs.readFileSync(
+      path.join(repoRoot, "skills/microsoft-mvp/references/activity-rules.md"),
+      "utf8"
+    );
+    const pubRules = fs.readFileSync(
+      path.join(repoRoot, "public/references/activity-rules.md"),
+      "utf8"
+    );
+    assert.equal(pubRules, srcRules);
 
     const vercelCfg = JSON.parse(
       fs.readFileSync(path.join(repoRoot, "vercel.json"), "utf8")
@@ -713,5 +725,110 @@ describe("Vercel Landing Page, /api/metadata & Contract Parity", () => {
       loginHeaders.find((h) => h.key === "Referrer-Policy")?.value,
       "no-referrer"
     );
+  });
+
+  it("backs Vercel rate limiting with Upstash Redis atomic INCR+EXPIRE across isolates and keeps /login script JSON parsing safe", async () => {
+    const counters = new Map<string, { count: number; ttl: number }>();
+    const seenCommands: Array<Array<string | number>> = [];
+
+    const mockRedisFetch: typeof fetch = async (_input, init) => {
+      const cmd = JSON.parse(String(init?.body)) as Array<string | number>;
+      seenCommands.push(cmd);
+      if (cmd[0] === "EVAL") {
+        const script = String(cmd[1]);
+        const redisKey = String(cmd[3]);
+        const windowSec = Number(cmd[4]);
+        assert.ok(script.includes("INCR") && script.includes("EXPIRE"));
+        const entry = counters.get(redisKey) ?? { count: 0, ttl: windowSec };
+        entry.count++;
+        counters.set(redisKey, entry);
+        return new Response(
+          JSON.stringify({ result: [entry.count, entry.ttl] }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ result: null }), { status: 200 });
+    };
+
+    const redisStore = new UpstashRedisSessionStore({
+      restUrl: "https://mock.upstash.io",
+      restToken: "mock-token",
+      encryptionKey: ENC_KEY_HEX,
+      fetchImpl: mockRedisFetch,
+    });
+
+    // Simulate separate serverless isolates clearing process-local state between requests
+    for (let i = 0; i < 20; i++) {
+      resetRateLimits();
+      const res = await handleAuthPushRequest(
+        new Request("https://mvp.vercel.app/api/auth/push", {
+          method: "POST",
+          headers: { "x-vercel-forwarded-for": "198.51.100.7" },
+        }),
+        { store: redisStore, apiKey: API_KEY }
+      );
+      assert.equal(res.status, 401);
+    }
+
+    // 21st request from a "fresh isolate" (resetRateLimits) still hits Redis 429
+    resetRateLimits();
+    const blocked = await handleAuthPushRequest(
+      new Request("https://mvp.vercel.app/api/auth/push", {
+        method: "POST",
+        headers: { "x-vercel-forwarded-for": "198.51.100.7" },
+      }),
+      { store: redisStore, apiKey: API_KEY }
+    );
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.headers.get("retry-after"), "60");
+    assert.ok(
+      seenCommands.some(
+        (c) => c[0] === "EVAL" && c[3] === "mvp:rl:auth_push:198.51.100.7"
+      )
+    );
+
+    // /api/metadata also enforces UpstashRedisRateLimiter when configured
+    const metaLimiter = new UpstashRedisRateLimiter({
+      restUrl: "https://mock.upstash.io",
+      restToken: "mock-token",
+      fetchImpl: mockRedisFetch,
+    });
+    const mockSiteFetch: typeof fetch = async () =>
+      new Response(JSON.stringify(LIVE_SITECONTENT), { status: 200 });
+    for (let i = 0; i < 60; i++) {
+      const r = await handleMetadataRequest(
+        new Request("https://mvp.vercel.app/api/metadata", {
+          method: "GET",
+          headers: { "x-vercel-forwarded-for": "198.51.100.9" },
+        }),
+        { fetchImpl: mockSiteFetch, rateLimiter: metaLimiter }
+      );
+      assert.equal(r.status, 200);
+    }
+    const metaBlocked = await handleMetadataRequest(
+      new Request("https://mvp.vercel.app/api/metadata", {
+        method: "GET",
+        headers: { "x-vercel-forwarded-for": "198.51.100.9" },
+      }),
+      { fetchImpl: mockSiteFetch, rateLimiter: metaLimiter }
+    );
+    assert.equal(metaBlocked.status, 429);
+
+    // createRateLimiterFromEnv returns null when unconfigured and limiter when env is set
+    assert.equal(createRateLimiterFromEnv({}), null);
+    assert.ok(
+      createRateLimiterFromEnv({
+        UPSTASH_REDIS_REST_URL: "https://mock.upstash.io",
+        UPSTASH_REDIS_REST_TOKEN: "tok",
+      }) instanceof UpstashRedisRateLimiter
+    );
+
+    // /login inline script compiles cleanly and uses safe JSON parsing (no bare res.json())
+    const loginHtml = await handleAuthLoginGet().text();
+    const loginScript = loginHtml.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(loginScript?.[1]);
+    assert.doesNotThrow(() => new Function(loginScript[1]!));
+    assert.ok(loginScript[1]!.includes("parseJsonSafe"));
+    assert.ok(!loginScript[1]!.includes("res.json()"));
   });
 });

@@ -334,12 +334,20 @@ function validateDomainRules(
     });
   }
 
-  // Always enforce https:// whenever url is provided, even if type rules are absent
+  // Always enforce https:// whenever url or imageUrl is provided, even if type rules are absent
   if (data.url && !isValidHttpsUrl(data.url)) {
     issues.push({
       field: "url",
       code: "invalid_url",
       message: `url must be a valid https:// URL (got '${data.url}')`,
+    });
+  }
+
+  if (data.imageUrl && !isValidHttpsUrl(data.imageUrl)) {
+    issues.push({
+      field: "imageUrl",
+      code: "invalid_url",
+      message: `imageUrl must be a valid https:// URL (got '${data.imageUrl}')`,
     });
   }
 

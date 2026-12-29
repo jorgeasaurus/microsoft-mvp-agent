@@ -28,6 +28,27 @@ const DEFAULT_API_TIMEOUT_MS = 15_000;
 const CONFIRMATION_TTL_MS = 10 * 60 * 1000;
 const DEDUPE_PAGE_SIZE = 250;
 const DEDUPE_MAX_PAGES = 20;
+const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_RETRY_BASE_DELAY_MS = 200;
+const MAX_RETRY_DELAY_MS = 5_000;
+const MAX_TOTAL_RETRY_DELAY_MS = 8_000;
+
+export function parseRetryAfterMs(
+  headerValue: string | null,
+  nowMs: number = Date.now()
+): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    return Number(trimmed) * 1000;
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.max(0, parsedDate - nowMs);
+  }
+  return null;
+}
 
 export class MvpApiError extends Error {
   readonly status: number;
@@ -189,6 +210,10 @@ export class MvpApiClient {
   private readonly timeoutMs: number;
   private readonly confirmSecret: Buffer;
   private readonly nowFn: () => number;
+  private readonly maxRetries: number;
+  private readonly retryBaseDelayMs: number;
+  private readonly maxTotalRetryDelayMs: number;
+  private readonly sleepFn: (ms: number) => Promise<void>;
 
   constructor(options: {
     auth: MvpAuthManager;
@@ -199,6 +224,10 @@ export class MvpApiClient {
     timeoutMs?: number;
     confirmationSecret?: string | Buffer;
     nowFn?: () => number;
+    maxRetries?: number;
+    retryBaseDelayMs?: number;
+    maxTotalRetryDelayMs?: number;
+    sleepFn?: (ms: number) => Promise<void>;
   }) {
     this.auth = options.auth;
     this.baseUrl = (options.baseUrl ?? MVP_API_BASE).replace(/\/$/, "");
@@ -206,6 +235,14 @@ export class MvpApiClient {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS;
     this.nowFn = options.nowFn ?? (() => Date.now());
+    this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
+    this.retryBaseDelayMs =
+      options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
+    this.maxTotalRetryDelayMs =
+      options.maxTotalRetryDelayMs ?? MAX_TOTAL_RETRY_DELAY_MS;
+    this.sleepFn =
+      options.sleepFn ??
+      ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.confirmSecret =
       typeof options.confirmationSecret === "string"
         ? crypto
@@ -310,32 +347,65 @@ export class MvpApiClient {
       body?: unknown;
       allowEmptyBody?: boolean;
       allowPrimitiveJson?: boolean;
+      retryOn5xx?: boolean;
     } = {},
     allowRetryOn401 = true
   ): Promise<T> {
-    const session = await this.auth.getValidSession(false);
     const url = `${this.baseUrl}/${endpoint.replace(/^\//, "")}`;
-    const method = options.method ?? "GET";
+    const method = (options.method ?? "GET").toUpperCase();
+    const retryOn5xx =
+      options.retryOn5xx ?? (method !== "POST" && method !== "DELETE");
 
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${session.mvpAccessToken}`,
-      Accept: "application/json",
-    };
-    if (options.body !== undefined) {
-      headers["Content-Type"] = "application/json";
-    }
+    let res!: Response;
+    let totalRetryDelayMs = 0;
+    for (let attempt = 0; ; attempt++) {
+      const session = await this.auth.getValidSession(false);
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${session.mvpAccessToken}`,
+        Accept: "application/json",
+      };
+      if (options.body !== undefined) {
+        headers["Content-Type"] = "application/json";
+      }
 
-    const res = await this.fetchImpl(url, {
-      method,
-      headers,
-      body:
-        options.body !== undefined ? JSON.stringify(options.body) : undefined,
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+      res = await this.fetchImpl(url, {
+        method,
+        headers,
+        body:
+          options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
 
-    if (res.status === 401 && allowRetryOn401) {
-      await this.auth.getValidSession(true);
-      return this.requestJson<T>(endpoint, options, false);
+      if (res.status === 401 && allowRetryOn401) {
+        await res.body?.cancel().catch(() => {});
+        await this.auth.getValidSession(true);
+        return this.requestJson<T>(endpoint, options, false);
+      }
+
+      const is429 = res.status === 429;
+      const isRetryable5xx =
+        retryOn5xx && res.status >= 500 && res.status <= 599;
+      if ((is429 || isRetryable5xx) && attempt < this.maxRetries) {
+        const retryAfterMs = is429
+          ? parseRetryAfterMs(res.headers.get("retry-after"), this.nowFn())
+          : null;
+        const expDelayMs = Math.min(
+          MAX_RETRY_DELAY_MS,
+          this.retryBaseDelayMs * 2 ** attempt
+        );
+        const delayMs = retryAfterMs !== null ? retryAfterMs : expDelayMs;
+        if (totalRetryDelayMs + delayMs > this.maxTotalRetryDelayMs) {
+          break;
+        }
+        totalRetryDelayMs += delayMs;
+        await res.body?.cancel().catch(() => {});
+        if (delayMs > 0) {
+          await this.sleepFn(delayMs);
+        }
+        continue;
+      }
+
+      break;
     }
 
     if (res.status === 204) {
@@ -477,6 +547,7 @@ export class MvpApiClient {
     }>("Contributions/CommunityLeaderActivities/search", {
       method: "POST",
       body,
+      retryOn5xx: true,
     });
 
     const rawList =
@@ -877,9 +948,40 @@ export class MvpApiClient {
       };
     }
 
+    const rawExistingProfileId = Number(existing.userProfileId);
+    let resolvedUserProfileId =
+      Number.isInteger(rawExistingProfileId) && rawExistingProfileId > 0
+        ? rawExistingProfileId
+        : 0;
+    if (resolvedUserProfileId <= 0) {
+      const session = await this.auth.getValidSession(false);
+      if (
+        Number.isInteger(session.userProfileId) &&
+        session.userProfileId > 0
+      ) {
+        resolvedUserProfileId = session.userProfileId;
+      } else {
+        return {
+          mode: "dry_run",
+          action: "update",
+          valid: false,
+          activityId: id,
+          issues: [
+            {
+              field: "userProfileId",
+              code: "missing_user_profile_id",
+              message: `Activity ${id} is missing a valid userProfileId and no valid session userProfileId is available.`,
+            },
+          ],
+          driftWarnings: existingDetail.driftWarnings,
+          message: `Refused to update activity ${id} without a valid userProfileId.`,
+        };
+      }
+    }
+
     const val = validateAndMergeActivityUpdate(existing, patch, meta, {
       id,
-      userProfileId: Number(existing.userProfileId),
+      userProfileId: resolvedUserProfileId,
       tenant: String(existing.tenant ?? this.tenant),
     });
 

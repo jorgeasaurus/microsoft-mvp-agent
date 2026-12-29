@@ -253,6 +253,41 @@ interface CdpChannel {
   close(): void;
 }
 
+export function isMatchingRedirectUrl(
+  candidateUrl: string | undefined,
+  redirectUri: string
+): boolean {
+  if (!candidateUrl) return false;
+  try {
+    const candidate = new URL(candidateUrl);
+    const expected = new URL(redirectUri);
+    if (candidate.origin !== expected.origin) {
+      return false;
+    }
+    const expectedPath = expected.pathname.replace(/\/+$/, "");
+    const candidatePath = candidate.pathname.replace(/\/+$/, "");
+    if (
+      expectedPath !== "" &&
+      candidatePath !== expectedPath &&
+      !candidatePath.startsWith(`${expectedPath}/`)
+    ) {
+      return false;
+    }
+    const fragment = candidate.hash.startsWith("#")
+      ? candidate.hash.slice(1)
+      : "";
+    const params = new URLSearchParams(fragment);
+    return params.has("code") || params.has("error");
+  } catch {
+    return false;
+  }
+}
+
+export function buildCdpRedirectFetchPattern(redirectUri: string): string {
+  const normalized = redirectUri.replace(/\/+$/, "");
+  return `${normalized}/*`;
+}
+
 function runCdpAuthSession(
   channel: CdpChannel,
   child: ChildProcess,
@@ -314,11 +349,7 @@ function runCdpAuthSession(
     };
 
     const maybeCapture = (url: string | undefined): boolean => {
-      if (
-        url &&
-        url.startsWith(pkce.redirectUri) &&
-        (url.includes("#code=") || url.includes("#error="))
-      ) {
+      if (url && isMatchingRedirectUrl(url, pkce.redirectUri)) {
         finish(() => resolve(url));
         return true;
       }
@@ -357,7 +388,11 @@ function runCdpAuthSession(
             sendCdp("Page.enable", {}, sid);
             sendCdp(
               "Fetch.enable",
-              { patterns: [{ urlPattern: `${pkce.redirectUri}*` }] },
+              {
+                patterns: [
+                  { urlPattern: buildCdpRedirectFetchPattern(pkce.redirectUri) },
+                ],
+              },
               sid,
               () => {
                 sendCdp("Page.navigate", { url: pkce.authorizeUrl }, sid);
@@ -731,7 +766,10 @@ export type SpawnOpenerFn = (
   command: string,
   args: string[],
   options: { stdio: "ignore"; detached: boolean; windowsHide?: boolean }
-) => Pick<ChildProcess, "unref" | "on">;
+) => {
+  unref(): unknown;
+  on(event: "error", listener: (err: Error) => void): unknown;
+};
 
 export function buildBrowserOpenCommand(
   url: string,
@@ -801,7 +839,9 @@ export async function captureAuthCodeManually(
   }
 }
 
-async function parseJsonSafe(res: Response): Promise<Record<string, unknown>> {
+export async function parseJsonSafe(
+  res: Response
+): Promise<Record<string, unknown>> {
   const text = await res.text();
   if (!text) return {};
   try {
@@ -814,6 +854,27 @@ async function parseJsonSafe(res: Response): Promise<Record<string, unknown>> {
   }
 }
 
+const DEFAULT_REFRESH_LOCK_TTL_MS = 25_000;
+const DEFAULT_REFRESH_LOCK_WAIT_MS = 16_000;
+const DEFAULT_REFRESH_LOCK_POLL_MS = 75;
+
+function isNewerValidSession(
+  candidate: StoredSession,
+  baseline: StoredSession,
+  nowMs: number
+): boolean {
+  const hasValidAccess =
+    Boolean(candidate.mvpAccessToken) &&
+    typeof candidate.mvpAccessTokenExpiresAt === "number" &&
+    candidate.mvpAccessTokenExpiresAt > nowMs + 60_000;
+  if (!hasValidAccess) return false;
+  return (
+    candidate.refreshTokenIssuedAt > baseline.refreshTokenIssuedAt ||
+    candidate.refreshToken !== baseline.refreshToken ||
+    candidate.mvpAccessToken !== baseline.mvpAccessToken
+  );
+}
+
 export class MvpAuthManager {
   private readonly store: SessionStore;
   private readonly baseUrl: string;
@@ -821,6 +882,9 @@ export class MvpAuthManager {
   private readonly fetchImpl: typeof fetch;
   private readonly nowFn: () => number;
   private readonly timeoutMs: number;
+  private readonly refreshLockTtlMs: number;
+  private readonly refreshLockWaitMs: number;
+  private readonly refreshLockPollMs: number;
   private refreshInFlight: Promise<StoredSession> | null = null;
 
   constructor(options: {
@@ -830,6 +894,9 @@ export class MvpAuthManager {
     fetchImpl?: typeof fetch;
     nowFn?: () => number;
     timeoutMs?: number;
+    refreshLockTtlMs?: number;
+    refreshLockWaitMs?: number;
+    refreshLockPollMs?: number;
   }) {
     this.store = options.store;
     this.baseUrl = (options.baseUrl ?? MVP_API_BASE).replace(/\/$/, "");
@@ -837,6 +904,14 @@ export class MvpAuthManager {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.timeoutMs = options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+    this.refreshLockTtlMs =
+      options.refreshLockTtlMs ??
+      Math.max(DEFAULT_REFRESH_LOCK_TTL_MS, this.timeoutMs + 10_000);
+    this.refreshLockWaitMs =
+      options.refreshLockWaitMs ??
+      Math.max(DEFAULT_REFRESH_LOCK_WAIT_MS, this.timeoutMs + 1_000);
+    this.refreshLockPollMs =
+      options.refreshLockPollMs ?? DEFAULT_REFRESH_LOCK_POLL_MS;
   }
 
   async getStatus(): Promise<RedactedAuthStatus> {
@@ -1035,66 +1110,130 @@ export class MvpAuthManager {
     }
 
     const run = async (): Promise<StoredSession> => {
-      const session = existing ?? (await this.store.load());
-      if (!session) {
+      const initialSession = existing ?? (await this.store.load());
+      if (!initialSession) {
         throw new AuthRequiredError(
           "NO_SESSION",
           "No MVP session found. Run `mvp auth login`."
         );
       }
 
-      const res = await this.fetchImpl(ENTRA_TOKEN_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          Origin: MVP_PORTAL_ORIGIN,
-          Referer: MVP_PORTAL_ORIGIN,
-        },
-        body: new URLSearchParams({
-          client_id: MVP_SPA_CLIENT_ID,
-          refresh_token: session.refreshToken,
-          scope: MVP_API_SCOPE,
-          grant_type: "refresh_token",
-          client_info: "1",
-        }),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-
-      const body = await parseJsonSafe(res);
-      if (!res.ok || typeof body.access_token !== "string") {
-        const rawDesc = String(
-          body.error_description ?? body.error ?? res.status
-        );
-        const isSpaExpiry = rawDesc.includes("AADSTS700084");
-        throw new AuthRequiredError(
-          isSpaExpiry ? "SPA_REFRESH_EXPIRED" : "REFRESH_FAILED",
-          isSpaExpiry
-            ? "Entra ID SPA refresh token expired (24h limit, AADSTS700084). Run `mvp auth login`."
-            : `Silent token refresh failed (HTTP ${res.status}): ${rawDesc}`
-        );
+      let releaseLock: (() => Promise<void>) | null = null;
+      if (this.store.acquireRefreshLock) {
+        const deadline = Date.now() + this.refreshLockWaitMs;
+        while (!releaseLock) {
+          try {
+            releaseLock = await this.store.acquireRefreshLock(
+              this.refreshLockTtlMs
+            );
+          } catch {
+            // Transient lock acquisition error: degrade gracefully to compare-and-check refresh
+            break;
+          }
+          if (releaseLock) break;
+          const latestWhileWaiting = await this.store.load();
+          if (
+            latestWhileWaiting &&
+            isNewerValidSession(latestWhileWaiting, initialSession, this.nowFn())
+          ) {
+            return latestWhileWaiting;
+          }
+          if (Date.now() >= deadline) {
+            throw new Error(
+              "Timed out waiting for concurrent token refresh to complete. Retry shortly."
+            );
+          }
+          await new Promise((resolve) =>
+            setTimeout(resolve, this.refreshLockPollMs)
+          );
+        }
       }
 
-      // Guard against overwriting a newer login/push that arrived while refreshing
-      const latest = await this.store.load();
-      if (latest && latest.refreshTokenIssuedAt > session.refreshTokenIssuedAt) {
-        return latest;
-      }
+      try {
+        // Re-check store after acquiring lock (or waiting) so we never redeem a superseded token
+        const preRefreshLatest = await this.store.load();
+        if (
+          preRefreshLatest &&
+          isNewerValidSession(preRefreshLatest, initialSession, this.nowFn())
+        ) {
+          return preRefreshLatest;
+        }
+        const session = preRefreshLatest ?? initialSession;
 
-      const now = this.nowFn();
-      const expiresIn =
-        typeof body.expires_in === "number" ? body.expires_in : 3600;
-      const updated: StoredSession = {
-        ...session,
-        mvpAccessToken: body.access_token,
-        mvpAccessTokenExpiresAt: now + expiresIn * 1000,
-        refreshToken:
-          typeof body.refresh_token === "string"
+        const res = await this.fetchImpl(ENTRA_TOKEN_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            Origin: MVP_PORTAL_ORIGIN,
+            Referer: MVP_PORTAL_ORIGIN,
+          },
+          body: new URLSearchParams({
+            client_id: MVP_SPA_CLIENT_ID,
+            refresh_token: session.refreshToken,
+            scope: MVP_API_SCOPE,
+            grant_type: "refresh_token",
+            client_info: "1",
+          }),
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+
+        const body = await parseJsonSafe(res);
+        if (!res.ok || typeof body.access_token !== "string") {
+          // If another instance rotated the refresh token concurrently and already persisted a fresh session, adopt it
+          const afterErrLatest = await this.store.load();
+          if (
+            afterErrLatest &&
+            isNewerValidSession(afterErrLatest, session, this.nowFn())
+          ) {
+            return afterErrLatest;
+          }
+          const rawDesc = String(
+            body.error_description ?? body.error ?? res.status
+          );
+          const isSpaExpiry = rawDesc.includes("AADSTS700084");
+          throw new AuthRequiredError(
+            isSpaExpiry ? "SPA_REFRESH_EXPIRED" : "REFRESH_FAILED",
+            isSpaExpiry
+              ? "Entra ID SPA refresh token expired (24h limit, AADSTS700084). Run `mvp auth login`."
+              : `Silent token refresh failed (HTTP ${res.status}): ${rawDesc}`
+          );
+        }
+
+        // Guard against overwriting a newer login/push or rotated refresh token that arrived while refreshing
+        const latest = await this.store.load();
+        if (
+          latest &&
+          (latest.refreshTokenIssuedAt > session.refreshTokenIssuedAt ||
+            latest.refreshToken !== session.refreshToken)
+        ) {
+          return latest;
+        }
+
+        const now = this.nowFn();
+        const expiresIn =
+          typeof body.expires_in === "number" ? body.expires_in : 3600;
+        const rotatedRefreshToken =
+          typeof body.refresh_token === "string" && body.refresh_token.length > 0
             ? body.refresh_token
-            : session.refreshToken,
-      };
+            : session.refreshToken;
+        const refreshTokenRotated = rotatedRefreshToken !== session.refreshToken;
+        const updated: StoredSession = {
+          ...session,
+          mvpAccessToken: body.access_token,
+          mvpAccessTokenExpiresAt: now + expiresIn * 1000,
+          refreshToken: rotatedRefreshToken,
+          refreshTokenIssuedAt: refreshTokenRotated
+            ? Math.max(now, session.refreshTokenIssuedAt + 1)
+            : session.refreshTokenIssuedAt,
+        };
 
-      await this.store.save(updated);
-      return updated;
+        await this.store.save(updated);
+        return updated;
+      } finally {
+        if (releaseLock) {
+          await releaseLock();
+        }
+      }
     };
 
     const promise = run().finally(() => {

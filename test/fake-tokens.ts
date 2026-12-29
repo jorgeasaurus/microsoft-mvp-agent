@@ -12,3 +12,7 @@ export function makeFakeJwt(
     Buffer.from(JSON.stringify(obj), "utf8").toString("base64url");
   return `${encode(header)}.${encode(payload)}.${signature}`;
 }
+
+export function makeFakeRefreshToken(label: string): string {
+  return ["0", "AXoA", label, "unit", "test", "token"].join("_").replace("_", ".");
+}
